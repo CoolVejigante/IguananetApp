@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="IguanaNet">
+  <rect width="512" height="512" rx="96" fill="#091218" />
+  <polygon
+    points="96,48 416,48 464,96 464,416 416,464 96,464 48,416 48,96"
+    fill="#162937"
+    stroke="#99EEFF"
+    stroke-width="14"
+  />
+  <polygon
+    points="256,112 384,186 384,326 256,400 128,326 128,186"
+    fill="none"
+    stroke="#99EEFF"
+    stroke-width="14"
+    stroke-linejoin="round"
+  />
+  <polyline
+    points="128,186 256,260 384,186"
+    fill="none"
+    stroke="#99EEFF"
+    stroke-width="12"
+    stroke-linejoin="round"
+  />
+  <line x1="256" y1="260" x2="256" y2="400" stroke="#99EEFF" stroke-width="12" />
+  <circle cx="256" cy="256" r="28" fill="#F57E00" />
+</svg>
