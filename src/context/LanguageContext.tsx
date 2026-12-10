@@ -791,7 +791,7 @@ export const translationsMap: Record<Language, Translations> = {
     identityHub: {
       role: '3D Artist & Visual Developer · Props, ArchViz & Retro-Industrial',
       manifestoBadge: '// MANIFIESTO PROFESIONAL Y PROPUESTA DE VALOR',
-      manifestoText: '"Soy Luis Casanova, y resuelvo la falta de inspección e optimización de objetos tridimensionales mediante SGX System y Showcase con un visor de auditoría."',
+      manifestoText: '""Soy Luis Casanova, resuelvo el problema de que estudios y empresas pierdan tiempo y dinero por la falta de inspección y optimización de sus objetos 3D a través de SGX System y Showcase, a través de un visor de auditoría que detecta los problemas antes de producir."',
       connectivityBadge: '// RED DE CONECTIVIDAD & PORTAFOLIO EN VIVO',
       connectivitySub: 'ENLACES RETRO-ILUMINADOS',
       artstationSub: 'Galería de Props 3D & ArchViz',
@@ -1197,7 +1197,7 @@ export const translationsMap: Record<Language, Translations> = {
     identityHub: {
       role: '3D Artist & Visual Developer · Props, ArchViz & Retro-Industrial',
       manifestoBadge: '// PROFESSIONAL MANIFESTO & VALUE PROPOSITION',
-      manifestoText: '"I am Luis Casanova, and I address the lack of inspection and optimization for three-dimensional objects using the SGX System and Showcase, which includes an audit viewer."',
+      manifestoText: '"I am Luis Casanova. Through SGX System and Showcase, I help studios and companies avoid wasting time and money—caused by a lack of inspection and optimization of their 3D assets—by providing an auditing viewer that detects issues before production begins."',
       connectivityBadge: '// CONNECTIVITY NETWORK & LIVE PORTFOLIO',
       connectivitySub: 'RETRO-ILLUMINATED LINKS',
       artstationSub: '3D Props & ArchViz Gallery',
