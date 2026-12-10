@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
+import { useViewportMode } from '../hooks/useViewportMode';
 import { BuiltinModelId } from '../models/registry';
 import {
   InspectedPartSummary,
@@ -121,6 +122,7 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
   onOpenBlenderTutorial
 }) => {
   const { language, t } = useLanguage();
+  const { isShortLandscape } = useViewportMode();
   const [partSearch, setPartSearch] = useState('');
 
   const eduProfile = MODEL_EDUCATION_CATALOG[activeModelId];
@@ -162,17 +164,23 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
       className="h-full min-h-0 flex flex-col bg-[#0e1b24]/92 backdrop-blur-xl border border-[#99EEFF]/30 rounded-lg overflow-hidden shadow-2xl"
     >
       {/* Inspector Header + Segmented Tabs */}
-      <div className="shrink-0 bg-[#162937]/90 border-b border-[#99EEFF]/25 px-3 pt-2.5 pb-2 space-y-2">
+      <div
+        className={`shrink-0 bg-[#162937]/90 border-b border-[#99EEFF]/25 ${
+          isShortLandscape ? 'px-2 py-1.5 space-y-1' : 'px-2.5 sm:px-3 pt-2 sm:pt-2.5 pb-2 space-y-1.5 sm:space-y-2'
+        }`}
+      >
         <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0">
-            <span className="text-[10px] font-mono-telemetry text-[#F57E00] uppercase tracking-wider block truncate">
-              {uploadedModelName
-                ? language === 'es'
-                  ? 'ACTIVO EXTERNO'
-                  : 'EXTERNAL ASSET'
-                : activeModelCategory}
-            </span>
-            <h2 className="font-heading font-bold text-white text-sm truncate">
+          <div className="min-w-0 flex items-baseline gap-2">
+            {!isShortLandscape && (
+              <span className="text-[10px] font-mono-telemetry text-[#F57E00] uppercase tracking-wider block truncate">
+                {uploadedModelName
+                  ? language === 'es'
+                    ? 'ACTIVO EXTERNO'
+                    : 'EXTERNAL ASSET'
+                  : activeModelCategory}
+              </span>
+            )}
+            <h2 className={`font-heading font-bold text-white ${isShortLandscape ? 'text-xs' : 'text-xs sm:text-sm'} truncate`}>
               {activeModelTitle}
             </h2>
           </div>
@@ -191,7 +199,7 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
         <div
           role="tablist"
           aria-label={language === 'es' ? 'Modos del inspector' : 'Inspector modes'}
-          className="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#091218]/90 border border-[#99EEFF]/20 font-mono-telemetry text-[11px]"
+          className={`grid grid-cols-3 gap-1 ${isShortLandscape ? 'p-0.5 text-[10px]' : 'p-1 text-[10px] sm:text-[11px]'} rounded-md bg-[#091218]/90 border border-[#99EEFF]/20 font-mono-telemetry`}
         >
           <button
             type="button"
@@ -201,7 +209,7 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
               soundEngine.playClickSound();
               onTabChange('learn');
             }}
-            className={`viewer-focus-ring min-h-[40px] sm:min-h-[36px] px-2 py-1.5 rounded flex items-center justify-center gap-1.5 font-bold transition-colors duration-150 cursor-pointer ${
+            className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[28px]' : 'min-h-[38px] sm:min-h-[36px]'} px-1.5 sm:px-2 py-0.5 rounded flex items-center justify-center gap-1 sm:gap-1.5 font-bold transition-colors duration-150 cursor-pointer ${
               activeTab === 'learn'
                 ? 'bg-[#99EEFF] text-black shadow-sm'
                 : 'text-slate-300 hover:text-white hover:bg-[#162937]'
@@ -219,7 +227,7 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
               soundEngine.playClickSound();
               onTabChange('measure');
             }}
-            className={`viewer-focus-ring min-h-[40px] sm:min-h-[36px] px-2 py-1.5 rounded flex items-center justify-center gap-1.5 font-bold transition-colors duration-150 cursor-pointer ${
+            className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[28px]' : 'min-h-[38px] sm:min-h-[36px]'} px-1.5 sm:px-2 py-0.5 rounded flex items-center justify-center gap-1 sm:gap-1.5 font-bold transition-colors duration-150 cursor-pointer ${
               activeTab === 'measure'
                 ? 'bg-[#F57E00] text-black shadow-sm'
                 : 'text-slate-300 hover:text-white hover:bg-[#162937]'
@@ -240,7 +248,7 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
               soundEngine.playClickSound();
               onTabChange('audit');
             }}
-            className={`viewer-focus-ring min-h-[40px] sm:min-h-[36px] px-2 py-1.5 rounded flex items-center justify-center gap-1.5 font-bold transition-colors duration-150 cursor-pointer ${
+            className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[28px]' : 'min-h-[38px] sm:min-h-[36px]'} px-1.5 sm:px-2 py-0.5 rounded flex items-center justify-center gap-1 sm:gap-1.5 font-bold transition-colors duration-150 cursor-pointer ${
               activeTab === 'audit'
                 ? 'bg-[#99EEFF] text-black shadow-sm'
                 : 'text-slate-300 hover:text-white hover:bg-[#162937]'
@@ -253,7 +261,7 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
       </div>
 
       {/* Scrollable Inner Inspector Body (zero outer page scroll) */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-3.5 text-xs">
+      <div className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${isShortLandscape ? 'p-2 space-y-2 text-[11px]' : 'p-2.5 sm:p-3.5 space-y-3 sm:space-y-3.5 text-xs'}`}>
         {/* ============================================================ */}
         {/* TAB 1: APRENDER Y PIEZAS CLICABLES EN 3D                     */}
         {/* ============================================================ */}

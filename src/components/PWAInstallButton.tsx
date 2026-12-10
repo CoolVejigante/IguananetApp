@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useLanguage } from '../context/LanguageContext';
+import { useViewportMode } from '../hooks/useViewportMode';
 import { soundEngine } from '../services/sound-effects';
 
 interface PWAInstallButtonProps {
@@ -21,6 +22,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const { t } = useLanguage();
+  const { isShortLandscape } = useViewportMode();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   useEffect(() => {
@@ -89,16 +91,18 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           aria-modal="true"
           aria-label={t.hud.installIosTitle}
           onClick={() => setShowIOSGuide(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 pointer-events-auto"
+          className="studio-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-2.5 sm:p-4 pointer-events-auto overflow-hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl bg-[#0e1b24] border border-[#99EEFF]/50 p-5 shadow-2xl space-y-3 text-slate-100"
+            className={`studio-modal-shell w-full max-w-sm max-h-[calc(100dvh-1rem)] overflow-hidden rounded-xl bg-[#0e1b24] border border-[#99EEFF]/50 ${
+              isShortLandscape ? 'p-2.5 space-y-2' : 'p-3.5 sm:p-5 space-y-2.5 sm:space-y-3'
+            } shadow-2xl text-slate-100 flex flex-col justify-between`}
           >
-            <div className="flex items-center justify-between gap-2 border-b border-[#99EEFF]/20 pb-2.5">
+            <div className="studio-modal-header flex items-center justify-between gap-2 border-b border-[#99EEFF]/20 pb-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Share className="w-4 h-4 text-[#F57E00] shrink-0" />
-                <h3 className="font-heading font-bold text-sm text-white truncate">
+                <h3 className="font-heading font-bold text-xs sm:text-sm text-white truncate">
                   {t.hud.installIosTitle}
                 </h3>
               </div>
@@ -106,13 +110,15 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
                 aria-label={t.hud.installIosClose}
-                className="viewer-focus-ring min-h-[44px] min-w-[44px] rounded-lg bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/35 flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
+                className={`viewer-focus-ring ${
+                  isShortLandscape ? 'min-h-[28px] min-w-[28px]' : 'min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px]'
+                } rounded-lg bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/35 flex items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer`}
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <ol className="space-y-2 text-xs font-mono-telemetry text-slate-200 list-decimal list-inside leading-relaxed">
+            <ol className={`space-y-1.5 ${isShortLandscape ? 'text-[11px]' : 'text-xs'} font-mono-telemetry text-slate-200 list-decimal list-inside leading-snug`}>
               <li>{t.hud.installIosStep1}</li>
               <li>{t.hud.installIosStep2}</li>
             </ol>
@@ -123,7 +129,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 soundEngine.playClickSound();
                 setShowIOSGuide(false);
               }}
-              className="viewer-focus-ring w-full min-h-[44px] px-4 py-2 rounded-lg bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold text-xs transition-colors duration-150 cursor-pointer"
+              className={`viewer-focus-ring w-full ${
+                isShortLandscape ? 'min-h-[32px] text-[11px]' : 'min-h-[40px] text-xs'
+              } px-4 py-1.5 rounded-lg bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold transition-colors duration-150 cursor-pointer`}
             >
               {t.hud.installIosClose}
             </button>

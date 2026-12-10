@@ -51,15 +51,13 @@ import {
   ChevronRight,
   RectangleHorizontal,
   FileText,
-  Briefcase,
-  Lock,
-  Unlock,
-  EyeOff
+  Briefcase
 } from 'lucide-react';
 import type { GltfIssueSeverity, GltfValidationReport } from 'gltf-validator';
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
 import { useQuality } from '../context/QualityContext';
+import { useViewportMode } from '../hooks/useViewportMode';
 import { ExpandableViewer } from './ExpandableViewer';
 import {
   ExpandedHudChrome,
@@ -168,6 +166,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   onMobileStudioTabChange
 }) => {
   const { t, language } = useLanguage();
+  const { isShortLandscape, isUltraShortLandscape } = useViewportMode();
   const {
     mode: qualityMode,
     tier: qualityTier,
@@ -500,6 +499,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const [hoveredPartId, setHoveredPartId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTabId>('learn');
   const [isBlenderTutorialOpen, setIsBlenderTutorialOpen] = useState<boolean>(false);
+  const [tutorialStep, setTutorialStep] = useState<0 | 1 | 2>(0);
+  const [drawerValidatorMsgIdx, setDrawerValidatorMsgIdx] = useState<number>(0);
 
   const partMeshMapRef = useRef<Map<string, THREE.Mesh>>(new Map());
   const highlightClonesRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(new Map());
@@ -650,26 +651,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
     container.focus({ preventScroll: true });
     setIsCanvasFocused(true);
-  }, []);
-
-  const blurCanvas = useCallback(() => {
-    const container = mountRef.current;
-    const lockedNow = isViewerExpandedRef.current;
-    if (container) {
-      container.style.touchAction = lockedNow ? 'none' : 'pan-y';
-      container.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
-      const activeEl = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
-      if (activeEl && container.contains(activeEl)) {
-        activeEl.blur();
-      }
-      container.blur();
-    }
-    const domEl = sceneRefs.current.renderer?.domElement;
-    if (domEl) {
-      domEl.style.touchAction = lockedNow ? 'none' : 'pan-y';
-      domEl.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
-    }
-    setIsCanvasFocused(false);
   }, []);
 
   const uploadedModelRef = useRef<{
@@ -1596,11 +1577,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     controls.addEventListener('start', () => {
       cameraTweenRef.current = null;
     });
-    const lockedNow = isCanvasFocusedRef.current || isViewerExpandedRef.current;
-    container.style.touchAction = lockedNow ? 'none' : 'pan-y';
-    container.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
-    renderer.domElement.style.touchAction = lockedNow ? 'none' : 'pan-y';
-    renderer.domElement.style.overscrollBehavior = lockedNow ? 'none' : 'auto';
+    container.style.touchAction = 'none';
+    container.style.overscrollBehavior = 'none';
+    renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.style.overscrollBehavior = 'none';
     sceneRefs.current.controls = controls;
 
     // 5. Entorno RoomEnvironment (previene modelos PBR negros sin luz HDRI externa)
@@ -2453,22 +2433,21 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     applyExplosion(explodeFactorRef.current);
   }, [showGuideLines, applyExplosion]);
 
-  // Sincronizar touch-action: none y overscroll-behavior: none mientras el visor esté enfocado o expandido
+  // Zero-scroll 3D studio: mantener touch-action: none directo para órbita táctil sin fricción
   useEffect(() => {
-    const isTouchLocked = isCanvasFocused || isViewerExpandedState;
     const container = mountRef.current;
     const domEl = sceneRefs.current.renderer?.domElement;
 
     if (container) {
-      container.style.touchAction = isTouchLocked ? 'none' : 'pan-y';
-      container.style.overscrollBehavior = isTouchLocked ? 'none' : 'auto';
+      container.style.touchAction = 'none';
+      container.style.overscrollBehavior = 'none';
     }
     if (domEl) {
-      domEl.style.touchAction = isTouchLocked ? 'none' : 'pan-y';
-      domEl.style.overscrollBehavior = isTouchLocked ? 'none' : 'auto';
+      domEl.style.touchAction = 'none';
+      domEl.style.overscrollBehavior = 'none';
     }
 
-    if (!isTouchLocked || typeof document === 'undefined') return;
+    if (typeof document === 'undefined') return;
 
     const prevHtmlOverscroll = document.documentElement.style.overscrollBehavior;
     const prevBodyOverscroll = document.body.style.overscrollBehavior;
@@ -2479,28 +2458,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       document.documentElement.style.overscrollBehavior = prevHtmlOverscroll;
       document.body.style.overscrollBehavior = prevBodyOverscroll;
     };
-  }, [isCanvasFocused, isViewerExpandedState, webglContextKey]);
+  }, [webglContextKey]);
 
-  // En táctil (NORMAL / TEATRO): al tocar fuera del visor cuando está bloqueado, desbloquea el scroll
-  useEffect(() => {
-    if (!isCanvasFocused || isViewerExpandedState || typeof document === 'undefined') {
-      return;
-    }
-    const handleOutsidePointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch' && !isCoarsePointer) return;
-      const container = mountRef.current;
-      const target = e.target as Node | null;
-      if (!container || (target && !container.contains(target))) {
-        blurCanvas();
-      }
-    };
-    document.addEventListener('pointerdown', handleOutsidePointerDown, { capture: true });
-    return () => {
-      document.removeEventListener('pointerdown', handleOutsidePointerDown, { capture: true });
-    };
-  }, [isCanvasFocused, isViewerExpandedState, isCoarsePointer, blurCanvas]);
-
-  // En táctil (NORMAL / TEATRO): evita zoom de página en Safari al pellizcar con 2 dedos sin bloquear el scroll vertical con 1 dedo (pan-y)
+  // En táctil (NORMAL / TEATRO): evita zoom de página en Safari al pellizcar con 2 dedos
   useEffect(() => {
     if (!isCoarsePointer || isViewerExpandedState) return;
     const container = mountRef.current;
@@ -3419,7 +3379,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
   };
 
-  const isTouchLocked = isCanvasFocused || isViewerExpandedState;
   const activeModelMetaDesc = useMemo(() => {
     const map: Record<BuiltinModelId, { title: string; category: string; description: string }> = {
       TERMINAL: t.inspectionBay.modelDescriptions.terminal,
@@ -3479,319 +3438,364 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     [inspectableModels, activeModelId, requestBuiltinModelLoad, onModelChange]
   );
 
-  const telemetryBodyContent = (
-    <>
-      <div className="space-y-1 font-mono-telemetry text-[11px]">
-        <div className="flex justify-between items-center text-slate-300">
-          <span className="text-slate-400">{t.inspectionBay.vertices}:</span>
-          <span className="text-[#99EEFF] font-bold">
-            {stats.vertices !== null ? stats.vertices.toLocaleString() : '—'}
+  const telemetryMetricsNode = (
+    <div className={`${isShortLandscape ? 'space-y-1 text-[9.5px]' : 'space-y-1.5 text-[11px]'} font-mono-telemetry`}>
+      <div className="flex justify-between items-center text-slate-300">
+        <span className="text-slate-400">{t.inspectionBay.vertices}:</span>
+        <span className="text-[#99EEFF] font-bold">
+          {stats.vertices !== null ? stats.vertices.toLocaleString() : '—'}
+        </span>
+      </div>
+      <div className="flex justify-between items-center text-slate-300">
+        <span className="text-slate-400">{t.inspectionBay.triangles} / TRIS:</span>
+        <span className="text-[#F57E00] font-bold">
+          {stats.triangles !== null ? stats.triangles.toLocaleString() : '—'}
+        </span>
+      </div>
+      <div className="flex justify-between items-center text-slate-300">
+        <span className="text-slate-400">{t.inspectionBay.drawCalls}:</span>
+        <span className="text-white font-bold">
+          {stats.drawCalls !== null ? stats.drawCalls : '—'}
+        </span>
+      </div>
+      <div className={`${isShortLandscape ? 'pt-0.5' : 'pt-1'} border-t border-[#99EEFF]/15 space-y-0.5`}>
+        <div className="flex justify-between items-center text-slate-300 gap-2">
+          <span className="text-slate-400">Dim. (1u = 1 m):</span>
+          <span className="text-[#99EEFF] font-bold text-right">
+            {stats.dimensionsMeters
+              ? `${stats.dimensionsMeters.x.toFixed(2)} × ${stats.dimensionsMeters.y.toFixed(2)} × ${stats.dimensionsMeters.z.toFixed(2)} m`
+              : '—'}
           </span>
         </div>
-        <div className="flex justify-between items-center text-slate-300">
-          <span className="text-slate-400">{t.inspectionBay.triangles} / TRIS:</span>
-          <span className="text-[#F57E00] font-bold">
-            {stats.triangles !== null ? stats.triangles.toLocaleString() : '—'}
-          </span>
-        </div>
-        <div className="flex justify-between items-center text-slate-300">
-          <span className="text-slate-400">{t.inspectionBay.drawCalls}:</span>
-          <span className="text-white font-bold">
-            {stats.drawCalls !== null ? stats.drawCalls : '—'}
-          </span>
-        </div>
-        <div className="pt-1 border-t border-[#99EEFF]/15 space-y-0.5">
-          <div className="flex justify-between items-center text-slate-300 gap-2">
-            <span className="text-slate-400">
-              {language === 'es' ? 'Dim. (1u = 1 m):' : 'Dim. (1u = 1 m):'}
-            </span>
-            <span className="text-[#99EEFF] font-bold text-right">
-              {stats.dimensionsMeters
-                ? `${stats.dimensionsMeters.x.toFixed(2)} × ${stats.dimensionsMeters.y.toFixed(2)} × ${stats.dimensionsMeters.z.toFixed(2)} m`
-                : '—'}
-            </span>
-          </div>
+        {!isShortLandscape && (
           <div className="text-[9px] text-[#F57E00] font-bold tracking-wider uppercase">
             {language === 'es' ? 'ESCALA VISUAL NORMALIZADA' : 'VISUAL SCALE NORMALIZED'}
           </div>
-        </div>
-        <div className="flex justify-between items-center text-slate-300 gap-2">
-          <span className="text-slate-400 shrink-0">{t.inspectionBay.dracoStatus}:</span>
-          <span
-            className={`font-semibold text-[10px] text-right truncate ${
-              stats.dracoStatus.includes('DRACO v1.5.6') ? 'text-emerald-400' : 'text-slate-300'
-            }`}
-          >
-            {stats.dracoStatus}
+        )}
+      </div>
+      <div className="flex justify-between items-center text-slate-300 gap-2">
+        <span className="text-slate-400 shrink-0">{t.inspectionBay.dracoStatus}:</span>
+        <span
+          className={`font-semibold text-[9.5px] sm:text-[10px] text-right truncate ${
+            stats.dracoStatus.includes('DRACO v1.5.6') ? 'text-emerald-400' : 'text-slate-300'
+          }`}
+        >
+          {stats.dracoStatus}
+        </span>
+      </div>
+      {isExplodedView && (
+        <div className={`flex justify-between items-center text-slate-200 ${isShortLandscape ? 'pt-0.5' : 'pt-1'} border-t border-[#F57E00]/40`}>
+          <span className="text-[#F57E00] font-bold">
+            {language === 'es' ? 'DESPIECE:' : 'EXPLOSION:'}
+          </span>
+          <span className="text-[#99EEFF] font-bold">
+            {Math.round(explodeFactor * 100)}% ({activeExplodedCount}{' '}
+            {language === 'es' ? 'piezas' : 'parts'})
           </span>
         </div>
-        {isExplodedView && (
-          <div className="flex justify-between items-center text-slate-200 pt-1 border-t border-[#F57E00]/40">
-            <span className="text-[#F57E00] font-bold">
-              {language === 'es' ? 'DESPIECE:' : 'EXPLOSION:'}
-            </span>
-            <span className="text-[#99EEFF] font-bold">
-              {Math.round(explodeFactor * 100)}% ({activeExplodedCount}{' '}
-              {language === 'es' ? 'piezas' : 'parts'})
-            </span>
-          </div>
+      )}
+    </div>
+  );
+
+  const telemetryAuditNode = (
+    <div className={isShortLandscape ? 'space-y-1' : 'space-y-2'}>
+      <div className="flex items-center justify-between gap-1.5 flex-wrap">
+        <span className="font-heading font-bold text-[9.5px] sm:text-[10px] tracking-wider text-[#99EEFF] uppercase">
+          {t.inspectionBay.auditTitle}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <StatusChip
+            size="sm"
+            tone={getStatusTone(auditEvaluation.globalVerdict)}
+            label={`${t.inspectionBay.auditVerdictLabel} ${getStatusLabel(
+              auditEvaluation.globalVerdict
+            )}`}
+          />
+          <button
+            type="button"
+            onClick={handleOpenAuditReport}
+            className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] px-2 py-0.5 text-[9.5px]' : 'min-h-[34px] px-2.5 py-1 text-[10px]'} inline-flex items-center gap-1 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-mono-telemetry font-bold transition-colors duration-150 shadow-sm cursor-pointer`}
+            title={t.inspectionBay.reportTitle}
+          >
+            <FileText className="w-3 h-3" />
+            <span>{t.inspectionBay.reportBtn}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className={`flex items-center gap-1.5 font-mono-telemetry ${isShortLandscape ? 'text-[9.5px]' : 'text-[10px]'}`}>
+        <label htmlFor="audit-profile-select" className="text-slate-400 shrink-0">
+          {t.inspectionBay.auditProfileLabel}
+        </label>
+        <select
+          id="audit-profile-select"
+          value={auditProfileId}
+          onChange={(e) => {
+            if (isAuditProfileId(e.target.value)) {
+              handleAuditProfileChange(e.target.value);
+            }
+          }}
+          className={`viewer-focus-ring w-full ${isShortLandscape ? 'min-h-[26px] py-0.5 text-[9.5px]' : 'min-h-[34px] py-1 text-[10px]'} bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 rounded px-2 font-bold transition-colors duration-150 cursor-pointer`}
+        >
+          {AUDIT_PROFILE_LIST.map((profile) => (
+            <option key={profile.id} value={profile.id}>
+              {language === 'es' ? profile.labelEs : profile.labelEn}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <table className={`w-full font-mono-telemetry ${isShortLandscape ? 'text-[9.5px]' : 'text-[10px]'} border-collapse`}>
+        <tbody>
+          <tr className="border-b border-[#99EEFF]/10">
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-slate-400`}>{t.inspectionBay.auditWeight}</td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right text-slate-200 pr-2`}>
+              {formatFileSizeMb(auditEvaluation.criteria.fileSizeBytes.value)} /{' '}
+              {(auditEvaluation.criteria.fileSizeBytes.limit / BYTES_PER_MB).toFixed(1)} MB
+            </td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right`}>
+              <StatusChip
+                tone={getStatusTone(auditEvaluation.criteria.fileSizeBytes.status)}
+                label={getStatusLabel(auditEvaluation.criteria.fileSizeBytes.status)}
+              />
+            </td>
+          </tr>
+          <tr className="border-b border-[#99EEFF]/10">
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-slate-400`}>
+              {language === 'es' ? 'Triángulos' : 'Triangles'}
+            </td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right text-slate-200 pr-2`}>
+              {auditEvaluation.criteria.triangles.value !== null
+                ? auditEvaluation.criteria.triangles.value.toLocaleString()
+                : '—'}{' '}
+              / {auditEvaluation.criteria.triangles.limit.toLocaleString()}
+            </td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right`}>
+              <StatusChip
+                tone={getStatusTone(auditEvaluation.criteria.triangles.status)}
+                label={getStatusLabel(auditEvaluation.criteria.triangles.status)}
+              />
+            </td>
+          </tr>
+          <tr className="border-b border-[#99EEFF]/10">
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-slate-400`}>Draw Calls</td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right text-slate-200 pr-2`}>
+              {auditEvaluation.criteria.drawCalls.value !== null
+                ? auditEvaluation.criteria.drawCalls.value
+                : '—'}{' '}
+              / &lt;{auditEvaluation.criteria.drawCalls.target} (
+              {auditEvaluation.criteria.drawCalls.limit})
+            </td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right`}>
+              <StatusChip
+                tone={getStatusTone(auditEvaluation.criteria.drawCalls.status)}
+                label={getStatusLabel(auditEvaluation.criteria.drawCalls.status)}
+              />
+            </td>
+          </tr>
+          <tr className="border-b border-[#99EEFF]/10">
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-slate-400`}>{t.inspectionBay.auditMaxTex}</td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right text-slate-200 pr-2`}>
+              {auditEvaluation.criteria.maxTextureResolution.value !== null
+                ? `${auditEvaluation.criteria.maxTextureResolution.value} px`
+                : '—'}{' '}
+              / {auditEvaluation.criteria.maxTextureResolution.limit} px
+            </td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right`}>
+              <StatusChip
+                tone={getStatusTone(auditEvaluation.criteria.maxTextureResolution.status)}
+                label={getStatusLabel(auditEvaluation.criteria.maxTextureResolution.status)}
+              />
+            </td>
+          </tr>
+          <tr>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-slate-400`}>{t.inspectionBay.auditGltfValidator}</td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right text-slate-200 pr-2`}>
+              {validationState.status === 'not_applicable'
+                ? t.inspectionBay.validatorNotApplicable
+                : auditEvaluation.criteria.gltfErrors.value !== null
+                  ? `${auditEvaluation.criteria.gltfErrors.value} / 0 ${t.inspectionBay.validatorErrors}`
+                  : t.inspectionBay.validatorPending}
+            </td>
+            <td className={`${isShortLandscape ? 'py-0.5' : 'py-1'} text-right`}>
+              <StatusChip
+                tone={getStatusTone(auditEvaluation.criteria.gltfErrors.status)}
+                label={getStatusLabel(auditEvaluation.criteria.gltfErrors.status)}
+              />
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+
+  const validatorMsgs = validationState.status === 'ready' && validationState.report
+    ? validationState.report.issues.messages
+    : [];
+  const safeDrawerMsgIdx =
+    validatorMsgs.length > 0 ? Math.min(drawerValidatorMsgIdx, validatorMsgs.length - 1) : 0;
+  const activeDrawerValidatorMsg = validatorMsgs[safeDrawerMsgIdx] ?? null;
+
+  const telemetryValidatorNode = (
+    <div className={isShortLandscape ? 'space-y-1' : 'space-y-2'}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <FileCheck2 className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
+          <span className="font-heading font-bold text-[10px] tracking-wider text-white truncate">
+            {t.inspectionBay.validatorTitle}
+          </span>
+        </div>
+        {validationState.status === 'not_applicable' ? (
+          <StatusChip tone="neutral" label={t.inspectionBay.validatorNotApplicable} />
+        ) : (
+          <button
+            type="button"
+            onClick={handleManualValidate}
+            disabled={
+              isLoadingModel ||
+              validationState.status === 'validating' ||
+              !latestAssetBufferRef.current?.buffer
+            }
+            className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] px-2 py-0.5 text-[9.5px]' : 'min-h-[34px] px-2.5 py-1 text-[10px]'} rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/45 hover:border-[#F57E00] font-mono-telemetry font-bold transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer`}
+          >
+            {validationState.status === 'validating'
+              ? t.inspectionBay.validatorRunning
+              : t.inspectionBay.validatorBtn}
+          </button>
         )}
       </div>
 
-      {/* Auditoría Khronos 3D Commerce: Selector de Perfil + Tabla PASA/REVISAR/FALLA */}
-      <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
-        <div className="flex items-center justify-between gap-1.5 flex-wrap">
-          <span className="font-heading font-bold text-[10px] tracking-wider text-[#99EEFF] uppercase">
-            {t.inspectionBay.auditTitle}
-          </span>
-          <div className="flex items-center gap-1.5">
-            <StatusChip
-              size="sm"
-              tone={getStatusTone(auditEvaluation.globalVerdict)}
-              label={`${t.inspectionBay.auditVerdictLabel} ${getStatusLabel(
-                auditEvaluation.globalVerdict
-              )}`}
-            />
-            <button
-              type="button"
-              onClick={handleOpenAuditReport}
-              className="viewer-focus-ring min-h-[44px] sm:min-h-0 inline-flex items-center gap-1 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors duration-150 shadow-sm cursor-pointer"
-              title={t.inspectionBay.reportTitle}
-            >
-              <FileText className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
-              <span>{t.inspectionBay.reportBtn}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 font-mono-telemetry text-[11px] sm:text-[10px]">
-          <label htmlFor="audit-profile-select" className="text-slate-400 shrink-0">
-            {t.inspectionBay.auditProfileLabel}
-          </label>
-          <select
-            id="audit-profile-select"
-            value={auditProfileId}
-            onChange={(e) => {
-              if (isAuditProfileId(e.target.value)) {
-                handleAuditProfileChange(e.target.value);
-              }
-            }}
-            className="viewer-focus-ring w-full min-h-[44px] sm:min-h-0 bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 rounded px-2.5 py-2 sm:px-2 sm:py-1 text-[11px] sm:text-[10px] font-bold transition-colors duration-150 cursor-pointer"
-          >
-            {AUDIT_PROFILE_LIST.map((profile) => (
-              <option key={profile.id} value={profile.id}>
-                {language === 'es' ? profile.labelEs : profile.labelEn}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <table className="w-full font-mono-telemetry text-[10px] border-collapse">
-          <tbody>
-            <tr className="border-b border-[#99EEFF]/10">
-              <td className="py-1 text-slate-400">{t.inspectionBay.auditWeight}</td>
-              <td className="py-1 text-right text-slate-200 pr-2">
-                {formatFileSizeMb(auditEvaluation.criteria.fileSizeBytes.value)} /{' '}
-                {(auditEvaluation.criteria.fileSizeBytes.limit / BYTES_PER_MB).toFixed(1)} MB
-              </td>
-              <td className="py-1 text-right">
-                <StatusChip
-                  tone={getStatusTone(auditEvaluation.criteria.fileSizeBytes.status)}
-                  label={getStatusLabel(auditEvaluation.criteria.fileSizeBytes.status)}
-                />
-              </td>
-            </tr>
-            <tr className="border-b border-[#99EEFF]/10">
-              <td className="py-1 text-slate-400">
-                {language === 'es' ? 'Triángulos' : 'Triangles'}
-              </td>
-              <td className="py-1 text-right text-slate-200 pr-2">
-                {auditEvaluation.criteria.triangles.value !== null
-                  ? auditEvaluation.criteria.triangles.value.toLocaleString()
-                  : '—'}{' '}
-                / {auditEvaluation.criteria.triangles.limit.toLocaleString()}
-              </td>
-              <td className="py-1 text-right">
-                <StatusChip
-                  tone={getStatusTone(auditEvaluation.criteria.triangles.status)}
-                  label={getStatusLabel(auditEvaluation.criteria.triangles.status)}
-                />
-              </td>
-            </tr>
-            <tr className="border-b border-[#99EEFF]/10">
-              <td className="py-1 text-slate-400">Draw Calls</td>
-              <td className="py-1 text-right text-slate-200 pr-2">
-                {auditEvaluation.criteria.drawCalls.value !== null
-                  ? auditEvaluation.criteria.drawCalls.value
-                  : '—'}{' '}
-                / &lt;{auditEvaluation.criteria.drawCalls.target} (
-                {auditEvaluation.criteria.drawCalls.limit})
-              </td>
-              <td className="py-1 text-right">
-                <StatusChip
-                  tone={getStatusTone(auditEvaluation.criteria.drawCalls.status)}
-                  label={getStatusLabel(auditEvaluation.criteria.drawCalls.status)}
-                />
-              </td>
-            </tr>
-            <tr className="border-b border-[#99EEFF]/10">
-              <td className="py-1 text-slate-400">{t.inspectionBay.auditMaxTex}</td>
-              <td className="py-1 text-right text-slate-200 pr-2">
-                {auditEvaluation.criteria.maxTextureResolution.value !== null
-                  ? `${auditEvaluation.criteria.maxTextureResolution.value} px`
-                  : '—'}{' '}
-                / {auditEvaluation.criteria.maxTextureResolution.limit} px
-              </td>
-              <td className="py-1 text-right">
-                <StatusChip
-                  tone={getStatusTone(auditEvaluation.criteria.maxTextureResolution.status)}
-                  label={getStatusLabel(auditEvaluation.criteria.maxTextureResolution.status)}
-                />
-              </td>
-            </tr>
-            <tr>
-              <td className="py-1 text-slate-400">{t.inspectionBay.auditGltfValidator}</td>
-              <td className="py-1 text-right text-slate-200 pr-2">
-                {validationState.status === 'not_applicable'
-                  ? t.inspectionBay.validatorNotApplicable
-                  : auditEvaluation.criteria.gltfErrors.value !== null
-                    ? `${auditEvaluation.criteria.gltfErrors.value} / 0 ${t.inspectionBay.validatorErrors}`
-                    : t.inspectionBay.validatorPending}
-              </td>
-              <td className="py-1 text-right">
-                <StatusChip
-                  tone={getStatusTone(auditEvaluation.criteria.gltfErrors.status)}
-                  label={getStatusLabel(auditEvaluation.criteria.gltfErrors.status)}
-                />
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      {/* Chip VALIDADOR KHRONOS + Desplegable de Mensajes */}
-      <div className="pt-2 border-t border-[#99EEFF]/25 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <FileCheck2 className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
-            <span className="font-heading font-bold text-[10px] tracking-wider text-white truncate">
-              {t.inspectionBay.validatorTitle}
-            </span>
-          </div>
-          {validationState.status === 'not_applicable' ? (
-            <StatusChip tone="neutral" label={t.inspectionBay.validatorNotApplicable} />
-          ) : (
-            <button
-              type="button"
-              onClick={handleManualValidate}
-              disabled={
-                isLoadingModel ||
-                validationState.status === 'validating' ||
-                !latestAssetBufferRef.current?.buffer
-              }
-              className="viewer-focus-ring min-h-[44px] sm:min-h-0 px-3 py-2 sm:px-2 sm:py-0.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/45 hover:border-[#F57E00] font-mono-telemetry text-[11px] sm:text-[10px] font-bold transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {validationState.status === 'validating'
-                ? t.inspectionBay.validatorRunning
-                : t.inspectionBay.validatorBtn}
-            </button>
-          )}
-        </div>
-
-        {validationState.status === 'ready' && validationState.report && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-1.5 flex-wrap">
-              <div className="flex items-center gap-1 flex-wrap">
-                <StatusChip
-                  tone={validationState.report.issues.numErrors > 0 ? 'fail' : 'pass'}
-                  label={`${validationState.report.issues.numErrors} ${t.inspectionBay.validatorErrors}`}
-                />
-                <StatusChip
-                  tone={validationState.report.issues.numWarnings > 0 ? 'warn' : 'neutral'}
-                  label={`${validationState.report.issues.numWarnings} ${t.inspectionBay.validatorWarnings}`}
-                />
-                <StatusChip
-                  tone={validationState.report.issues.numInfos > 0 ? 'info' : 'neutral'}
-                  label={`${validationState.report.issues.numInfos} ${t.inspectionBay.validatorInfos}`}
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsValidatorDropdownOpen((prev) => !prev)}
-                className="viewer-focus-ring min-h-[44px] sm:min-h-0 px-2 py-1.5 sm:px-0 sm:py-0 rounded inline-flex items-center gap-1 text-[11px] sm:text-[10px] font-mono-telemetry text-[#99EEFF] hover:text-white transition-colors duration-150 cursor-pointer"
-              >
-                <span>
-                  {isValidatorDropdownOpen
-                    ? t.inspectionBay.validatorHideMessages
-                    : t.inspectionBay.validatorShowMessages}{' '}
-                  ({validationState.report.issues.messages.length})
-                </span>
-                {isValidatorDropdownOpen ? (
-                  <ChevronUp className="w-3 h-3" />
-                ) : (
-                  <ChevronDown className="w-3 h-3" />
-                )}
-              </button>
+      {validationState.status === 'ready' && validationState.report && (
+        <div className={isShortLandscape ? 'space-y-1' : 'space-y-1.5'}>
+          <div className="flex items-center justify-between gap-1.5 flex-wrap">
+            <div className="flex items-center gap-1 flex-wrap">
+              <StatusChip
+                tone={validationState.report.issues.numErrors > 0 ? 'fail' : 'pass'}
+                label={`${validationState.report.issues.numErrors} ${t.inspectionBay.validatorErrors}`}
+              />
+              <StatusChip
+                tone={validationState.report.issues.numWarnings > 0 ? 'warn' : 'neutral'}
+                label={`${validationState.report.issues.numWarnings} ${t.inspectionBay.validatorWarnings}`}
+              />
+              <StatusChip
+                tone={validationState.report.issues.numInfos > 0 ? 'info' : 'neutral'}
+                label={`${validationState.report.issues.numInfos} ${t.inspectionBay.validatorInfos}`}
+              />
             </div>
+            <button
+              type="button"
+              onClick={() => setIsValidatorDropdownOpen((prev) => !prev)}
+              className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] px-1.5 py-0.5 text-[9.5px]' : 'min-h-[32px] px-2 py-1 text-[10px]'} rounded inline-flex items-center gap-1 font-mono-telemetry text-[#99EEFF] hover:text-white transition-colors duration-150 cursor-pointer`}
+            >
+              <span>
+                {isValidatorDropdownOpen
+                  ? t.inspectionBay.validatorHideMessages
+                  : t.inspectionBay.validatorShowMessages}{' '}
+                ({validatorMsgs.length})
+              </span>
+              {isValidatorDropdownOpen ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              )}
+            </button>
+          </div>
 
-            {isValidatorDropdownOpen && (
-              <div className="max-h-44 overflow-y-auto rounded bg-[#162937]/90 border border-[#99EEFF]/25 p-2 space-y-1.5 font-mono-telemetry text-[10px]">
-                {validationState.report.issues.messages.length === 0 ? (
-                  <p className="text-emerald-300">{t.inspectionBay.validatorNoMessages}</p>
-                ) : (
-                  validationState.report.issues.messages.map((msg, idx) => {
-                    const sev = getSeverityChipProps(msg.severity);
+          {isValidatorDropdownOpen && (
+            <div className={`rounded bg-[#162937]/90 border border-[#99EEFF]/25 ${isShortLandscape ? 'p-1.5 space-y-1 text-[9.5px]' : 'p-2 space-y-1.5 text-[10px]'} font-mono-telemetry`}>
+              {validatorMsgs.length === 0 ? (
+                <p className="text-emerald-300">{t.inspectionBay.validatorNoMessages}</p>
+              ) : (
+                <>
+                  {validatorMsgs.length > 1 && (
+                    <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#99EEFF]/15">
+                      <span className="text-slate-400">
+                        {safeDrawerMsgIdx + 1} / {validatorMsgs.length}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDrawerValidatorMsgIdx(
+                              (i) => (i - 1 + validatorMsgs.length) % validatorMsgs.length
+                            )
+                          }
+                          aria-label={language === 'es' ? 'Mensaje anterior' : 'Previous message'}
+                          className="viewer-focus-ring min-h-[24px] min-w-[24px] rounded bg-[#0e1b24] border border-[#99EEFF]/30 text-[#99EEFF] flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronLeft className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDrawerValidatorMsgIdx((i) => (i + 1) % validatorMsgs.length)
+                          }
+                          aria-label={language === 'es' ? 'Siguiente mensaje' : 'Next message'}
+                          className="viewer-focus-ring min-h-[24px] min-w-[24px] rounded bg-[#0e1b24] border border-[#99EEFF]/30 text-[#99EEFF] flex items-center justify-center cursor-pointer"
+                        >
+                          <ChevronRight className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {activeDrawerValidatorMsg && (() => {
+                    const sev = getSeverityChipProps(activeDrawerValidatorMsg.severity);
                     return (
-                      <div
-                        key={`${msg.code}-${idx}`}
-                        className="p-1.5 rounded bg-[#0e1b24]/85 border border-[#99EEFF]/15 space-y-1"
-                      >
+                      <div className="p-1.5 rounded bg-[#0e1b24]/85 border border-[#99EEFF]/15 space-y-0.5">
                         <div className="flex items-center justify-between gap-1.5 flex-wrap">
                           <StatusChip tone={sev.tone} label={sev.label} />
                           <span className="text-[9px] text-slate-300 font-bold truncate">
-                            {msg.code}
+                            {activeDrawerValidatorMsg.code}
                           </span>
                         </div>
-                        <p className="text-[10px] text-slate-200 leading-snug break-words">
-                          {msg.message}
+                        <p className="text-[9.5px] sm:text-[10px] text-slate-200 leading-snug line-clamp-2">
+                          {activeDrawerValidatorMsg.message}
                         </p>
-                        {(msg.pointer || typeof msg.offset === 'number') && (
-                          <p className="text-[9px] text-slate-400 break-all">
-                            {msg.pointer ?? `offset:${msg.offset}`}
-                          </p>
-                        )}
+                        {!isShortLandscape &&
+                          (activeDrawerValidatorMsg.pointer ||
+                            typeof activeDrawerValidatorMsg.offset === 'number') && (
+                            <p className="text-[9px] text-slate-400 truncate">
+                              {activeDrawerValidatorMsg.pointer ??
+                                `offset:${activeDrawerValidatorMsg.offset}`}
+                            </p>
+                          )}
                       </div>
                     );
-                  })
-                )}
-                {validationState.report.issues.truncated && (
-                  <p className="text-[9px] text-amber-300">
-                    {t.inspectionBay.validatorTruncated}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+                  })()}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
-        {validationState.status === 'error' && validationState.errorMessage && (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <StatusChip tone="fail" label={t.inspectionBay.validatorSeverityError} />
-            <span className="text-[10px] font-mono-telemetry text-red-300 break-all">
-              {validationState.errorMessage}
-            </span>
-          </div>
-        )}
-      </div>
+      {validationState.status === 'error' && validationState.errorMessage && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <StatusChip tone="fail" label={t.inspectionBay.validatorSeverityError} />
+          <span className="text-[10px] font-mono-telemetry text-red-300 truncate">
+            {validationState.errorMessage}
+          </span>
+        </div>
+      )}
 
-      <div className="pt-2 border-t border-[#99EEFF]/20 flex items-center gap-2 text-[10px] text-slate-300">
-        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-        <span>
-          {language === 'es'
-            ? 'RoomEnvironment activo (Cero PBR oscuro)'
-            : 'RoomEnvironment active (No dark PBR)'}
-        </span>
-      </div>
+      {!isShortLandscape && (
+        <div className="pt-1.5 border-t border-[#99EEFF]/20 flex items-center gap-2 text-[10px] text-slate-300">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span className="truncate">
+            {language === 'es'
+              ? 'RoomEnvironment activo (Cero PBR oscuro)'
+              : 'RoomEnvironment active (No dark PBR)'}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+
+  const telemetryBodyContent = (
+    <>
+      {telemetryMetricsNode}
+      <div className="pt-2 border-t border-[#99EEFF]/25">{telemetryAuditNode}</div>
+      <div className="pt-2 border-t border-[#99EEFF]/25">{telemetryValidatorNode}</div>
     </>
   );
 
@@ -3832,7 +3836,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               }
             }}
             className={`relative flex-1 min-h-0 w-full h-full overflow-hidden ${
-              isExpanded
+              isExpanded || isShortLandscape
                 ? 'flex flex-col'
                 : `flex flex-col lg:grid ${
                     isTheaterMode
@@ -3850,13 +3854,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               className="hidden"
             />
 
-            {/* LEFT STUDIO PANEL: Model Catalog Rail (Desktop >=1024px side rail, Mobile full-height overlay tab) */}
+            {/* LEFT STUDIO PANEL: Model Catalog Rail (Desktop >=1024px side rail, Mobile/Short-Landscape full-height overlay tab) */}
             {!isExpanded && !isStudioChromeHidden && leftRailSlot && (
               <div
                 className={
                   mobileStudioTab === 'catalog'
-                    ? `${isTheaterMode ? 'lg:hidden' : 'lg:static lg:p-0 lg:bg-transparent lg:flex'} absolute inset-0 z-30 flex flex-col p-2 bg-[#091218] min-h-0 overflow-hidden`
-                    : `${isTheaterMode ? 'hidden' : 'hidden lg:flex'} flex-col min-h-0 overflow-hidden`
+                    ? `${isTheaterMode || isShortLandscape ? '' : 'lg:static lg:p-0 lg:bg-transparent lg:flex'} absolute inset-0 z-30 flex flex-col ${isShortLandscape ? 'p-1.5' : 'p-2'} bg-[#091218] min-h-0 overflow-hidden`
+                    : `${isTheaterMode || isShortLandscape ? 'hidden' : 'hidden lg:flex'} flex-col min-h-0 overflow-hidden`
                 }
               >
                 {leftRailSlot}
@@ -3866,27 +3870,27 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             {/* CENTER STUDIO PANEL: Always-Mounted 3D Inspection Viewport */}
             <div
               className={`relative flex-1 min-h-0 flex flex-col w-full h-full overflow-hidden ${
-                isExpanded || isStudioChromeHidden
+                isExpanded || isStudioChromeHidden || isShortLandscape
                   ? 'bg-[#091218]'
                   : 'bg-[#162937] lg:border lg:border-[#99EEFF]/30 lg:rounded-lg shadow-2xl'
               }`}
             >
 
-            {/* Top Inspection Bay Header (NORMAL & TEATRO, hidden when menus collapsed) */}
+            {/* Top Inspection Bay Header (Desktop >= 1024px only; < 1024px uses sleek Mobile Model Bar below) */}
             {!isExpanded && !isStudioChromeHidden && (
-              <div className="studio-bay-header z-20 bg-[#0e1b24]/92 backdrop-blur-md border-b border-[#99EEFF]/25 px-3 sm:px-5 py-2 sm:py-2.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+              <div className="studio-bay-header hidden lg:flex z-20 bg-[#0e1b24]/92 backdrop-blur-md border-b border-[#99EEFF]/25 px-5 py-2 flex-wrap items-center justify-between gap-2 text-xs shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="w-2.5 h-2.5 bg-[#F57E00] clip-tag-chamfer shrink-0" />
-                  <span className="font-heading font-bold text-white tracking-wider text-xs sm:text-sm truncate">
+                  <span className="font-heading font-bold text-white tracking-wider text-sm truncate">
                     {t.inspectionBay.headerTitle}
                   </span>
-                  <span className="text-slate-600 hidden lg:inline">|</span>
-                  <span className="text-[#99EEFF] font-mono-telemetry hidden lg:inline text-[11px] truncate">
+                  <span className="text-slate-600">|</span>
+                  <span className="text-[#99EEFF] font-mono-telemetry text-[11px] truncate">
                     {t.inspectionBay.headerSubtitle}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap max-w-full min-w-0">
+                <div className="flex items-center gap-2 flex-wrap max-w-full min-w-0">
                   {/* Collapsible Telemetry Toggle (Theater Mode only on desktop, since Right Panel shows Audit tab in Normal Mode) */}
                   <button
                     type="button"
@@ -3906,7 +3910,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                         ? t.inspectionBay.telemetryToggleHide
                         : t.inspectionBay.telemetryToggleShow
                     }
-                    className={`viewer-focus-ring ${isTheaterMode ? 'inline-flex' : 'hidden'} min-h-[44px] sm:min-h-[36px] px-2.5 py-1.5 rounded border font-mono-telemetry text-[11px] font-bold items-center gap-1.5 transition-colors duration-150 shrink-0 cursor-pointer ${
+                    className={`viewer-focus-ring ${isTheaterMode ? 'inline-flex' : 'hidden'} min-h-[36px] px-2.5 py-1.5 rounded border font-mono-telemetry text-[11px] font-bold items-center gap-1.5 transition-colors duration-150 shrink-0 cursor-pointer ${
                       isTelemetryOpen
                         ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
                         : 'bg-[#162937] hover:bg-[#244156] text-white border-[#99EEFF]/40'
@@ -3928,30 +3932,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                       soundEngine.playClickSound();
                       setIsBriefModalOpen(true);
                     }}
-                    className="studio-hide-short-landscape viewer-focus-ring min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black border border-[#99EEFF]/45 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
+                    className="studio-hide-short-landscape viewer-focus-ring min-h-[36px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black border border-[#99EEFF]/45 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
                     title={t.hud.briefTooltip}
                   >
                     <Briefcase className="w-3.5 h-3.5 shrink-0" />
                     <span>{t.inspectionBay.briefBtn}</span>
-                  </button>
-
-                  {/* Quick Close / Collapse All Menus (especially helpful in horizontal orientation) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playClickSound();
-                      setIsMorePanelOpen(false);
-                      setIsTelemetryOpen(false);
-                      setIsStudioChromeHidden(true);
-                    }}
-                    className="lg:hidden viewer-focus-ring min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#162937] hover:bg-[#244156] border border-[#99EEFF]/40 text-slate-200 font-mono-telemetry text-[10px] font-bold whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer"
-                    title={language === 'es' ? 'Ocultar menús' : 'Hide menus'}
-                    aria-label={language === 'es' ? 'Ocultar menús' : 'Hide menus'}
-                  >
-                    <EyeOff className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
-                    <span className="hidden sm:inline">
-                      {language === 'es' ? 'OCULTAR' : 'HIDE UI'}
-                    </span>
                   </button>
 
                   {/* Prev / Active Prop / Next Model Switcher */}
@@ -3965,17 +3950,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                       onClick={() => handleStepModel(-1)}
                       aria-label={t.inspectionBay.prevModelTooltip}
                       title={t.inspectionBay.prevModelTooltip}
-                      className="studio-model-switcher-btn viewer-focus-ring min-h-[44px] min-w-[40px] sm:min-h-[36px] sm:min-w-[34px] px-1.5 flex items-center justify-center text-[#99EEFF] hover:bg-[#244156] hover:text-white border-r border-[#99EEFF]/25 transition-colors duration-150 cursor-pointer shrink-0"
+                      className="studio-model-switcher-btn viewer-focus-ring min-h-[36px] min-w-[34px] px-1.5 flex items-center justify-center text-[#99EEFF] hover:bg-[#244156] hover:text-white border-r border-[#99EEFF]/25 transition-colors duration-150 cursor-pointer shrink-0"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <div className="px-2.5 py-1 flex items-center gap-1.5 min-w-0 max-w-[140px] sm:max-w-[210px]">
+                    <div className="px-2.5 py-1 flex items-center gap-1.5 min-w-0 max-w-[210px]">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#F57E00] shrink-0" />
-                      <span className="font-heading font-bold text-white text-[11px] sm:text-xs truncate">
+                      <span className="font-heading font-bold text-white text-xs truncate">
                         {activeModelTitle}
                       </span>
                       {isExplodeReadyBuiltin && (
-                        <span className="hidden md:inline px-1 py-0.2 bg-[#F57E00]/20 border border-[#F57E00]/50 text-[#F57E00] text-[9px] font-mono-telemetry rounded font-bold shrink-0">
+                        <span className="px-1 py-0.2 bg-[#F57E00]/20 border border-[#F57E00]/50 text-[#F57E00] text-[9px] font-mono-telemetry rounded font-bold shrink-0">
                           EXPLODE
                         </span>
                       )}
@@ -3985,7 +3970,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                       onClick={() => handleStepModel(1)}
                       aria-label={t.inspectionBay.nextModelTooltip}
                       title={t.inspectionBay.nextModelTooltip}
-                      className="studio-model-switcher-btn viewer-focus-ring min-h-[44px] min-w-[40px] sm:min-h-[36px] sm:min-w-[34px] px-1.5 flex items-center justify-center text-[#99EEFF] hover:bg-[#244156] hover:text-white border-l border-[#99EEFF]/25 transition-colors duration-150 cursor-pointer shrink-0"
+                      className="studio-model-switcher-btn viewer-focus-ring min-h-[36px] min-w-[34px] px-1.5 flex items-center justify-center text-[#99EEFF] hover:bg-[#244156] hover:text-white border-l border-[#99EEFF]/25 transition-colors duration-150 cursor-pointer shrink-0"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -3994,34 +3979,56 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               </div>
             )}
 
-            {/* < 640px Quick Horizontal Scrollable Model Selector (NORMAL only) */}
+            {/* Sleek Mobile / Tablet Single-Row Model Bar (< 1024px, hidden in short landscape for max 3D space) */}
             {!isExpanded && !isStudioChromeHidden && (
-              <div
-                aria-label={
-                  language === 'es' ? 'Selector rápido de modelos 3D' : 'Quick 3D model selector'
-                }
-                className="studio-hide-short-landscape sm:hidden z-20 w-full bg-[#0b1720]/95 border-b border-[#99EEFF]/20 px-3 py-1.5 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] flex items-center gap-2 overflow-x-auto no-scrollbar touch-pan-x shrink-0"
-              >
-                {inspectableModels.map((meta) => {
-                  const isSelected = !uploadedModelName && activeModelId === meta.id;
-                  return (
-                    <button
-                      key={meta.id}
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClickSound();
-                        handleModelSelect(meta.id);
-                      }}
-                      className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded text-[11px] font-mono-telemetry font-bold whitespace-nowrap shrink-0 border transition-colors duration-150 cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_10px_rgba(245,126,0,0.45)]'
-                          : 'bg-[#162937] text-slate-200 border-[#99EEFF]/30 active:border-[#99EEFF]'
-                      }`}
-                    >
-                      {meta.title}
-                    </button>
-                  );
-                })}
+              <div className="studio-hide-short-landscape lg:hidden z-20 w-full bg-[#0b1720]/95 border-b border-[#99EEFF]/20 px-2 py-1 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] flex items-center justify-between gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleStepModel(-1)}
+                  aria-label={t.inspectionBay.prevModelTooltip}
+                  title={t.inspectionBay.prevModelTooltip}
+                  className="viewer-focus-ring min-h-[38px] min-w-[38px] rounded bg-[#162937] hover:bg-[#244156] border border-[#99EEFF]/30 text-[#99EEFF] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    onMobileStudioTabChange?.('catalog');
+                  }}
+                  aria-label={
+                    language === 'es'
+                      ? `Modelo activo: ${activeModelTitle}. Toca para ver catálogo`
+                      : `Active model: ${activeModelTitle}. Tap to open catalog`
+                  }
+                  className="viewer-focus-ring flex-1 min-w-0 min-h-[38px] px-2.5 rounded bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <span className="w-2 h-2 rounded-full bg-[#F57E00] shrink-0" />
+                  <span className="font-heading font-bold text-white text-[11px] sm:text-xs truncate">
+                    {activeModelTitle}
+                  </span>
+                  {!isCustomUpload && (
+                    <span className="text-[9px] font-mono-telemetry text-[#99EEFF] bg-[#091218]/70 px-1.5 py-0.5 rounded shrink-0">
+                      {Math.max(
+                        1,
+                        inspectableModels.findIndex((m) => m.id === activeModelId) + 1
+                      )}
+                      /{inspectableModels.length}
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleStepModel(1)}
+                  aria-label={t.inspectionBay.nextModelTooltip}
+                  title={t.inspectionBay.nextModelTooltip}
+                  className="viewer-focus-ring min-h-[38px] min-w-[38px] rounded bg-[#162937] hover:bg-[#244156] border border-[#99EEFF]/30 text-[#99EEFF] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
             )}
 
@@ -4075,9 +4082,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 const file = e.dataTransfer.files?.[0];
                 if (file) handleLoadFile(file);
               }}
-              className={`relative flex-1 min-h-0 w-full h-full select-none outline-none ${
-                isTouchLocked ? 'touch-none overscroll-none' : 'touch-pan-y'
-              } ${
+              className={`relative flex-1 min-h-0 w-full h-full select-none outline-none touch-none overscroll-none ${
                 isCanvasFocused && !isExpanded ? 'ring-2 ring-inset ring-[#99EEFF]/45' : ''
               } ${isMeasureMode ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'}`}
             >
@@ -4111,13 +4116,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 )}
               </div>
 
-              {/* Dismissible Touch Hint Pill (Touch-only, NORMAL & TEATRO, before orbit lock) */}
+              {/* Dismissible Touch Hint Pill (Touch-only, hidden when a part pill or banner is visible to avoid overlap) */}
               {!isExpanded &&
                 isCoarsePointer &&
                 (hasRequestedModel || Boolean(uploadedModelName)) &&
                 !pendingHeavyConfirm &&
                 !isTouchHintDismissed &&
-                !isCanvasFocused &&
+                !selectedPartId &&
                 !isMeasureMode &&
                 !isContextRecovering &&
                 !lowDowngradeNoticeVisible &&
@@ -4126,10 +4131,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     data-canvas-ui="true"
                     onPointerDown={(e) => e.stopPropagation()}
                     role="note"
-                    className="viewer-motion absolute top-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[calc(100%-1.5rem)] pointer-events-auto"
+                    className="viewer-motion absolute top-2.5 left-1/2 -translate-x-1/2 z-20 w-max max-w-[calc(100%-1.5rem)] pointer-events-auto"
                   >
                     <div className="flex items-center gap-1.5 pl-3 pr-1 py-0.5 rounded-full bg-[#0e1b24]/90 backdrop-blur-md border border-[#99EEFF]/35 text-[10px] sm:text-[11px] leading-tight font-mono-telemetry text-slate-200 shadow-lg">
-                      <span>{t.inspectionBay.touchOrbitHint}</span>
+                      <span className="truncate">{t.inspectionBay.touchOrbitHint}</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -4138,54 +4143,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                         }}
                         aria-label={t.inspectionBay.touchOrbitHintDismiss}
                         title={t.inspectionBay.touchOrbitHintDismiss}
-                        className="viewer-focus-ring min-h-[44px] min-w-[44px] -my-1 rounded-full hover:bg-[#244156] text-slate-300 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
+                        className="viewer-focus-ring min-h-[38px] min-w-[38px] -my-1 rounded-full hover:bg-[#244156] text-slate-300 hover:text-white flex items-center justify-center transition-colors duration-150 cursor-pointer shrink-0"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  </div>
-                )}
-
-              {/* Touch Focus Lock / Scroll Unlock Pill (NORMAL & TEATRO only) */}
-              {!isExpanded &&
-                isCoarsePointer &&
-                (hasRequestedModel || Boolean(uploadedModelName)) &&
-                !pendingHeavyConfirm && (
-                  <div
-                    data-canvas-ui="true"
-                    className="absolute bottom-3 left-3 right-16 sm:right-auto z-20 flex justify-start pointer-events-none"
-                  >
-                    {isCanvasFocused ? (
-                      <button
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                          soundEngine.playClickSound();
-                          blurCanvas();
-                        }}
-                        className="viewer-focus-ring pointer-events-auto min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/60 text-[#99EEFF] font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 cursor-pointer"
-                      >
-                        <Unlock className="w-3.5 h-3.5 text-[#F57E00]" />
-                        <span>
-                          {language === 'es' ? 'DESBLOQUEAR SCROLL' : 'UNLOCK SCROLL'}
-                        </span>
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={() => {
-                          soundEngine.playClickSound();
-                          focusCanvas();
-                        }}
-                        className="viewer-focus-ring pointer-events-auto min-h-[44px] px-3.5 py-2 rounded-full bg-[#0e1b24]/85 backdrop-blur-md border border-[#99EEFF]/35 text-slate-200 font-mono-telemetry text-[11px] font-bold shadow-lg flex items-center gap-1.5 whitespace-nowrap transition-colors duration-150 cursor-pointer"
-                      >
-                        <Lock className="w-3.5 h-3.5 text-[#99EEFF]" />
-                        <span>
-                          {language === 'es' ? 'ACTIVAR ÓRBITA 3D' : 'LOCK 3D ORBIT'}
-                        </span>
-                      </button>
-                    )}
                   </div>
                 )}
 
@@ -4215,9 +4177,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 <div
                   data-canvas-ui="true"
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="absolute bottom-3 right-3 z-20 flex items-center gap-2 pointer-events-auto"
+                  className={`absolute ${isShortLandscape ? 'bottom-1.5 right-1.5 gap-1.5' : 'bottom-3 right-3 gap-2'} z-20 flex items-center pointer-events-auto`}
                 >
-                  {onToggleTheaterMode && (
+                  {onToggleTheaterMode && !isShortLandscape && (
                     <button
                       type="button"
                       onClick={() => {
@@ -4259,9 +4221,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     aria-pressed={false}
                     aria-label={t.inspectionBay.expandTooltip}
                     title={t.inspectionBay.expandTooltip}
-                    className="viewer-focus-ring min-h-[44px] min-w-[44px] px-3 py-2 rounded-lg border font-mono-telemetry text-[11px] font-bold flex items-center justify-center gap-1.5 shadow-xl backdrop-blur-md transition-colors duration-150 cursor-pointer bg-[#0e1b24]/92 text-[#99EEFF] border-[#99EEFF]/45 hover:bg-[#162937] hover:border-[#99EEFF]"
+                    className={`viewer-focus-ring ${
+                      isShortLandscape
+                        ? 'min-h-[34px] min-w-[34px] px-2 py-1 text-[10px]'
+                        : 'min-h-[44px] min-w-[44px] px-3 py-2 text-[11px]'
+                    } rounded-lg border font-mono-telemetry font-bold flex items-center justify-center gap-1.5 shadow-xl backdrop-blur-md transition-colors duration-150 cursor-pointer bg-[#0e1b24]/92 text-[#99EEFF] border-[#99EEFF]/45 hover:bg-[#162937] hover:border-[#99EEFF]`}
                   >
-                    <Maximize2 className="w-4 h-4 shrink-0" />
+                    <Maximize2 className={`${isShortLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} shrink-0`} />
                     <span className="hidden sm:inline">{t.inspectionBay.expandBtn}</span>
                   </button>
                 </div>
@@ -4272,7 +4238,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 <div
                   data-canvas-ui="true"
                   onPointerDown={(e) => e.stopPropagation()}
-                  className="lg:hidden absolute top-3 left-3 z-20 pointer-events-auto"
+                  className={`${isShortLandscape ? 'top-1.5 left-1.5' : 'lg:hidden top-3 left-3'} absolute z-20 pointer-events-auto`}
                 >
                   <button
                     type="button"
@@ -4281,7 +4247,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                       setInspectorTab('learn');
                       onMobileStudioTabChange('inspector');
                     }}
-                    className="viewer-focus-ring min-h-[40px] px-3 py-1.5 rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/80 text-white font-mono-telemetry text-[11px] font-bold flex items-center gap-1.5 shadow-lg cursor-pointer"
+                    className={`viewer-focus-ring ${
+                      isShortLandscape
+                        ? 'min-h-[30px] px-2.5 py-1 text-[10px]'
+                        : 'min-h-[40px] px-3 py-1.5 text-[11px]'
+                    } rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/80 text-white font-mono-telemetry font-bold flex items-center gap-1.5 shadow-lg cursor-pointer`}
                   >
                     <span className="w-2 h-2 rounded-full bg-[#F57E00] shrink-0" />
                     <span className="max-w-[170px] truncate">
@@ -4401,14 +4371,24 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               {isMeasureMode && (
                 <div
                   data-canvas-ui="true"
-                  className={`absolute left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md z-20 px-3 py-1.5 rounded bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/60 text-[11px] font-mono-telemetry text-slate-200 flex items-center justify-between gap-2 shadow-lg pointer-events-auto ${
+                  className={`absolute left-3 right-3 sm:left-4 sm:right-auto sm:max-w-md z-20 ${
+                    isShortLandscape ? 'px-2.5 py-1 text-[10px]' : 'px-3 py-1.5 text-[11px]'
+                  } rounded bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/60 font-mono-telemetry text-slate-200 flex items-center justify-between gap-2 shadow-lg pointer-events-auto ${
                     isContextRecovering || lowDowngradeNoticeVisible
                       ? isExpanded
-                        ? 'top-[max(7.25rem,calc(env(safe-area-inset-top)+7rem))]'
-                        : 'top-14'
+                        ? isShortLandscape
+                          ? 'top-[4.5rem]'
+                          : 'top-[max(7.25rem,calc(env(safe-area-inset-top)+7rem))]'
+                        : isShortLandscape
+                          ? 'top-10'
+                          : 'top-14'
                       : isExpanded
-                        ? 'top-[max(4rem,calc(env(safe-area-inset-top)+3.75rem))]'
-                        : 'top-3'
+                        ? isShortLandscape
+                          ? 'top-[2.75rem]'
+                          : 'top-[max(4rem,calc(env(safe-area-inset-top)+3.75rem))]'
+                        : isShortLandscape
+                          ? 'top-1.5'
+                          : 'top-3'
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
@@ -4432,7 +4412,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                         setIsMeasureMode(false);
                       }
                     }}
-                    className="viewer-focus-ring min-h-[36px] sm:min-h-0 px-2 py-1 rounded bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/40 text-[10px] font-bold shrink-0 transition-colors duration-150 cursor-pointer"
+                    className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] px-2 py-0.5 text-[9.5px]' : 'min-h-[36px] sm:min-h-0 px-2 py-1 text-[10px]'} rounded bg-[#244156] text-[#99EEFF] border border-[#99EEFF]/40 font-bold shrink-0 transition-colors duration-150 cursor-pointer`}
                   >
                     {pendingMeasurePoint
                       ? language === 'es'
@@ -4593,18 +4573,26 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                   <div
                     data-canvas-ui="true"
                     onPointerDown={(e) => e.stopPropagation()}
-                    className="absolute inset-0 z-20 flex items-center justify-center p-4 pointer-events-none"
+                    className={`absolute inset-0 z-20 flex items-center justify-center ${
+                      isShortLandscape ? 'p-1.5' : 'p-2.5 sm:p-4'
+                    } pointer-events-none`}
                   >
-                    <div className="pointer-events-auto w-full max-w-sm p-5 bg-[#0e1b24]/95 backdrop-blur-md border border-[#99EEFF]/45 clip-chamfer-45 shadow-[0_0_35px_rgba(9,18,24,0.85)] space-y-3 text-center">
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded bg-[#244156] border border-[#99EEFF]/30 text-[10px] font-mono-telemetry text-[#99EEFF] font-bold">
-                        <Box className="w-3.5 h-3.5 text-[#F57E00]" />
+                    <div
+                      className={`pointer-events-auto w-full ${
+                        isShortLandscape
+                          ? 'max-w-xs p-2.5 space-y-1.5'
+                          : 'max-w-sm p-3 sm:p-5 space-y-1.5 sm:space-y-3'
+                      } max-h-full overflow-hidden bg-[#0e1b24]/95 backdrop-blur-md border border-[#99EEFF]/45 clip-chamfer-45 shadow-[0_0_35px_rgba(9,18,24,0.85)] text-center`}
+                    >
+                      <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#244156] border border-[#99EEFF]/30 text-[9.5px] sm:text-[10px] font-mono-telemetry text-[#99EEFF] font-bold">
+                        <Box className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#F57E00]" />
                         <span>{t.inspectionBay.preloadZeroBytes}</span>
                       </div>
-                      <div className="space-y-1">
-                        <h3 className="font-heading font-bold text-white text-base">
+                      <div className="space-y-0.5 sm:space-y-1">
+                        <h3 className={`font-heading font-bold text-white ${isShortLandscape ? 'text-xs' : 'text-sm sm:text-base'} truncate`}>
                           {activeModelTitle}
                         </h3>
-                        <p className="text-[11px] font-mono-telemetry text-slate-300">
+                        <p className={`${isShortLandscape ? 'text-[10px]' : 'text-[11px]'} font-mono-telemetry text-slate-300 truncate`}>
                           {BLENDER_MODELS_REGISTRY[activeModelId]?.fileName} ·{' '}
                           <span className="text-[#F57E00] font-bold">
                             {formatFileSizeMb(
@@ -4613,7 +4601,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                           </span>
                         </p>
                       </div>
-                      <p className="text-xs text-slate-300 leading-relaxed font-sans">
+                      <p className="studio-hide-short-landscape text-[11px] sm:text-xs text-slate-300 leading-snug sm:leading-relaxed font-sans line-clamp-3">
                         {t.inspectionBay.preloadHint}
                       </p>
                       <button
@@ -4622,9 +4610,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                           soundEngine.playClickSound();
                           void requestBuiltinModelLoad(activeModelId, isWireframe);
                         }}
-                        className="viewer-focus-ring w-full min-h-[44px] px-4 py-2.5 bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs rounded flex items-center justify-center gap-2 transition-colors duration-150 shadow-[0_0_18px_rgba(153,238,255,0.45)] cursor-pointer"
+                        className={`viewer-focus-ring w-full ${
+                          isShortLandscape ? 'min-h-[32px] px-3 py-1 text-[11px]' : 'min-h-[40px] sm:min-h-[44px] px-4 py-2 text-xs'
+                        } bg-[#99EEFF] hover:bg-white text-black font-heading font-bold rounded flex items-center justify-center gap-1.5 transition-colors duration-150 shadow-[0_0_18px_rgba(153,238,255,0.45)] cursor-pointer`}
                       >
-                        <Eye className="w-4 h-4 shrink-0" />
+                        <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                         <span>{t.inspectionBay.preloadLoadBtn}</span>
                       </button>
                     </div>
@@ -4639,35 +4629,49 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                   role="dialog"
                   aria-modal="true"
                   aria-label={pendingHeavyConfirm.title}
-                  className="absolute inset-0 z-30 flex items-center justify-center bg-[#091218]/75 backdrop-blur-sm p-4 pointer-events-auto"
+                  className={`absolute inset-0 z-30 flex items-center justify-center bg-[#091218]/75 backdrop-blur-sm ${
+                    isShortLandscape ? 'p-1.5' : 'p-2.5 sm:p-4'
+                  } pointer-events-auto overflow-hidden`}
                 >
-                  <div className="w-full max-w-sm p-5 bg-[#0e1b24]/98 border-2 border-[#F57E00]/75 clip-chamfer-45 shadow-[0_0_40px_rgba(0,0,0,0.9)] space-y-3.5 text-center">
-                    <div className="flex items-center justify-center gap-2 text-[#F57E00] font-mono-telemetry text-xs font-bold">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>{pendingHeavyConfirm.title}</span>
+                  <div
+                    className={`w-full ${
+                      isShortLandscape
+                        ? 'max-w-xs p-2.5 space-y-1.5'
+                        : 'max-w-sm p-3 sm:p-5 space-y-2 sm:space-y-3'
+                    } max-h-full overflow-hidden bg-[#0e1b24]/98 border-2 border-[#F57E00]/75 clip-chamfer-45 shadow-[0_0_40px_rgba(0,0,0,0.9)] text-center`}
+                  >
+                    <div className="flex items-center justify-center gap-1.5 text-[#F57E00] font-mono-telemetry text-[11px] sm:text-xs font-bold">
+                      <AlertCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                      <span className="truncate">{pendingHeavyConfirm.title}</span>
                     </div>
-                    <p className="text-sm font-heading font-bold text-white leading-snug">
+                    <p className={`${isShortLandscape ? 'text-[11px]' : 'text-xs sm:text-sm'} font-heading font-bold text-white leading-snug`}>
                       {t.inspectionBay.heavyConfirmPrefix}{' '}
                       <span className="text-[#F57E00]">
                         {formatFileSizeMb(pendingHeavyConfirm.sizeBytes)}
                       </span>
                       . {t.inspectionBay.heavyConfirmSuffix}
                     </p>
-                    <p className="text-[11px] font-mono-telemetry text-slate-300 leading-relaxed">
-                      {pendingHeavyConfirm.fileName} · {t.inspectionBay.heavyConfirmQuestion}
-                    </p>
-                    <div className="flex items-center gap-2.5 pt-1">
+                    {!isUltraShortLandscape && (
+                      <p className="text-[10px] sm:text-[11px] font-mono-telemetry text-slate-300 leading-snug line-clamp-2">
+                        {pendingHeavyConfirm.fileName} · {t.inspectionBay.heavyConfirmQuestion}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2 pt-0.5">
                       <button
                         type="button"
                         onClick={handleCancelHeavyModel}
-                        className="viewer-focus-ring flex-1 min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2d516b] text-slate-200 border border-[#99EEFF]/35 font-mono-telemetry text-xs font-bold cursor-pointer transition-colors duration-150"
+                        className={`viewer-focus-ring flex-1 ${
+                          isShortLandscape ? 'min-h-[32px] text-[10px]' : 'min-h-[38px] sm:min-h-[42px] text-xs'
+                        } px-3 py-1 rounded bg-[#244156] hover:bg-[#2d516b] text-slate-200 border border-[#99EEFF]/35 font-mono-telemetry font-bold cursor-pointer transition-colors duration-150`}
                       >
                         {t.inspectionBay.heavyCancelBtn}
                       </button>
                       <button
                         type="button"
                         onClick={handleConfirmHeavyModel}
-                        className="viewer-focus-ring flex-1 min-h-[44px] px-3 py-2 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold text-xs cursor-pointer transition-colors duration-150 shadow-lg"
+                        className={`viewer-focus-ring flex-1 ${
+                          isShortLandscape ? 'min-h-[32px] text-[10px]' : 'min-h-[38px] sm:min-h-[42px] text-xs'
+                        } px-3 py-1 rounded bg-[#F57E00] hover:bg-[#ff9424] text-black font-heading font-bold cursor-pointer transition-colors duration-150 shadow-lg`}
                       >
                         {t.inspectionBay.heavyLoadBtn}
                       </button>
@@ -4718,17 +4722,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               )}
             </div>
 
-            {/* Compact Single-Row Bottom Tactical Icon Bar (Mobile Portrait & Short-Height Landscape) */}
+            {/* Compact Single-Row Bottom Tactical Icon Bar (Mobile Portrait, Tablet <1024px & Short Landscape) */}
             {!isExpanded && !isStudioChromeHidden && (
               <div
                 aria-label={language === 'es' ? 'Herramientas del visor 3D' : '3D Viewer Tools'}
-                className="studio-compact-dock z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] items-center justify-around gap-1 text-[9px] font-mono-telemetry font-bold"
+                className="studio-compact-dock z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-1.5 sm:px-3 py-1.5 sm:py-2 pb-[max(0.375rem,env(safe-area-inset-bottom))] pl-[max(0.375rem,env(safe-area-inset-left))] pr-[max(0.375rem,env(safe-area-inset-right))] items-center justify-around sm:justify-center gap-1 sm:gap-2 text-[9px] sm:text-[10px] font-mono-telemetry font-bold"
               >
                 <button
                   type="button"
                   onClick={handleToggleWireframe}
                   aria-pressed={isWireframe}
-                  className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                  className={`viewer-focus-ring min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer ${
                     isWireframe
                       ? 'bg-[#F57E00] text-black border-[#F57E00]'
                       : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
@@ -4747,7 +4751,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     autoRotateRef.current = next;
                   }}
                   aria-pressed={autoRotate}
-                  className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                  className={`viewer-focus-ring min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer ${
                     autoRotate
                       ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
                       : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
@@ -4763,7 +4767,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 <button
                   type="button"
                   onClick={handleResetCamera}
-                  className="viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-[#244156] text-slate-200 border-[#99EEFF]/30 flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer"
+                  className="viewer-focus-ring min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border bg-[#244156] text-slate-200 border-[#99EEFF]/30 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4 text-[#99EEFF] shrink-0" />
                   <span className="truncate max-w-full">
@@ -4784,7 +4788,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     }
                   }}
                   aria-pressed={isMeasureMode}
-                  className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                  className={`viewer-focus-ring min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer ${
                     isMeasureMode
                       ? 'bg-[#F57E00] text-black border-[#F57E00]'
                       : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
@@ -4802,7 +4806,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                       pendingPointRef.current = null;
                       setPendingMeasurePoint(null);
                     }}
-                    className="viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border bg-red-950/80 text-red-200 border-red-400/60 flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer"
+                    className="viewer-focus-ring min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border bg-red-950/80 text-red-200 border-red-400/60 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer"
                   >
                     <X className="w-4 h-4 text-red-300 shrink-0" />
                     <span className="truncate max-w-full">
@@ -4821,7 +4825,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     }}
                     aria-disabled={activeExplodedCount < 2}
                     aria-pressed={isExplodedView}
-                    className={`viewer-focus-ring min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                    className={`viewer-focus-ring min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer ${
                       activeExplodedCount < 2
                         ? 'bg-[#244156]/45 text-slate-500 border-slate-600/40'
                         : isExplodedView
@@ -4844,7 +4848,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     setIsMorePanelOpen(true);
                   }}
                   aria-expanded={isMorePanelOpen}
-                  className={`viewer-focus-ring relative min-h-[44px] min-w-[44px] flex-1 max-w-[68px] px-1 py-1.5 rounded border flex flex-col items-center justify-center gap-0.5 transition-colors duration-150 cursor-pointer ${
+                  className={`viewer-focus-ring relative min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer ${
                     isMorePanelOpen
                       ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
                       : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/45'
@@ -5152,6 +5156,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 onClose={() => setIsTelemetryOpen(false)}
                 perfStats={perfStats}
                 onPointerInsideChange={setIsPointerInsideControls}
+                sections={{
+                  metrics: telemetryMetricsNode,
+                  audit: telemetryAuditNode,
+                  validator: telemetryValidatorNode
+                }}
               >
                 {telemetryBodyContent}
               </TelemetryDrawer>
@@ -5225,8 +5234,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               <div
                 className={
                   mobileStudioTab === 'inspector'
-                    ? `${isTheaterMode ? 'lg:hidden' : 'lg:static lg:p-0 lg:bg-transparent lg:flex'} absolute inset-0 z-30 flex flex-col p-2 bg-[#091218] min-h-0 overflow-hidden`
-                    : `${isTheaterMode ? 'hidden' : 'hidden lg:flex'} flex-col min-h-0 overflow-hidden`
+                    ? `${isTheaterMode || isShortLandscape ? '' : 'lg:static lg:p-0 lg:bg-transparent lg:flex'} absolute inset-0 z-30 flex flex-col ${isShortLandscape ? 'p-1.5' : 'p-2'} bg-[#091218] min-h-0 overflow-hidden`
+                    : `${isTheaterMode || isShortLandscape ? 'hidden' : 'hidden lg:flex'} flex-col min-h-0 overflow-hidden`
                 }
               >
                 <StudioInspectorPanel
@@ -5244,7 +5253,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                   hoveredPartId={hoveredPartId}
                   onSelectPart={(id, focus) => handleSelectPart(id, focus)}
                   onHoverPart={handleHoverPart}
-                  onFramePart={framePartById}
+                  onFramePart={(id) => {
+                    framePartById(id);
+                    if (
+                      typeof window !== 'undefined' &&
+                      (window.innerWidth < 1024 || isShortLandscape)
+                    ) {
+                      onMobileStudioTabChange?.('viewer');
+                    }
+                  }}
                   activeExplodedCount={activeExplodedCount}
                   isExplodedView={isExplodedView}
                   onToggleExplodedView={handleToggleExplodedView}
@@ -5271,6 +5288,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     if (!next) {
                       pendingPointRef.current = null;
                       setPendingMeasurePoint(null);
+                    } else if (
+                      typeof window !== 'undefined' &&
+                      (window.innerWidth < 1024 || isShortLandscape)
+                    ) {
+                      onMobileStudioTabChange?.('viewer');
                     }
                   }}
                   visibleMeasurements={visibleMeasurements}
@@ -5296,74 +5318,149 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               </div>
             )}
 
-            {/* Blender GLB Exploded View Tutorial Modal */}
-            {isBlenderTutorialOpen && (
-              <div
-                role="dialog"
-                aria-modal="true"
-                aria-label={t.inspectionBay.tutorialTitle}
-                onClick={() => setIsBlenderTutorialOpen(false)}
-                className="fixed inset-0 z-50 flex items-center justify-center bg-[#091218]/80 backdrop-blur-md p-4"
-              >
+            {/* Blender GLB Exploded View Tutorial Modal (Zero-Scroll Desktop Grid + Compact Stepper) */}
+            {isBlenderTutorialOpen && (() => {
+              const tutorialSteps = [
+                {
+                  num: '01',
+                  tabEs: 'Separar Piezas',
+                  tabEn: 'Split Parts',
+                  titleEs: 'Separa cada pieza como objeto independiente',
+                  titleEn: 'Keep functional parts as separate mesh objects',
+                  descEs:
+                    'En lugar de unir todo con Ctrl+J, mantén sub-ensambles lógicos (ej. head, torso, buttons) con orígenes centrados.',
+                  descEn:
+                    'Instead of joining everything with Ctrl+J, keep logical sub-assemblies (e.g. head, torso, buttons) with centered origins.'
+                },
+                {
+                  num: '02',
+                  tabEs: 'Nombrar Nodos',
+                  tabEn: 'Name Nodes',
+                  titleEs: 'Nombra nodos con claridad en el Outliner',
+                  titleEn: 'Name nodes clearly in the Outliner',
+                  descEs:
+                    'El inspector identifica piezas clicables por nombre de malla/nodo y las enlaza a la ficha educativa.',
+                  descEn:
+                    'The inspector matches clickable 3D parts by mesh/node name and links them to educational cards.'
+                },
+                {
+                  num: '03',
+                  tabEs: 'GLB + DRACO',
+                  tabEn: 'GLB + DRACO',
+                  titleEs: 'Exporta a GLB 2.0 + compresión DRACO',
+                  titleEn: 'Export as glTF Binary (.glb) + DRACO',
+                  descEs:
+                    'Activa Compression en Blender glTF 2.0 Exporter y arrastra tu archivo directo al visor para auditarlo contra perfiles Khronos.',
+                  descEn:
+                    'Enable DRACO compression in Blender glTF 2.0 Exporter and drop your file directly into the viewport for live Khronos auditing.'
+                }
+              ] as const;
+              const currentTut = tutorialSteps[tutorialStep];
+
+              return (
                 <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full max-w-lg bg-[#0e1b24] border-2 border-[#99EEFF]/50 clip-chamfer-45 p-5 sm:p-6 shadow-2xl space-y-4 text-xs"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label={t.inspectionBay.tutorialTitle}
+                  onClick={() => setIsBlenderTutorialOpen(false)}
+                  className="studio-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-[#091218]/85 backdrop-blur-md p-2.5 sm:p-4 overflow-hidden"
                 >
-                  <div className="flex items-start justify-between gap-3 border-b border-[#99EEFF]/20 pb-3">
-                    <div className="flex items-center gap-2 text-[#F57E00] font-heading font-bold text-sm">
-                      <HelpCircle className="w-4 h-4 shrink-0" />
-                      <span>{t.inspectionBay.tutorialTitle}</span>
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className={`studio-modal-shell w-full max-w-2xl max-h-[calc(100dvh-1rem)] bg-[#0e1b24] border-2 border-[#99EEFF]/50 clip-chamfer-45 ${
+                      isShortLandscape ? 'p-2.5 gap-1.5' : 'p-3.5 sm:p-5 gap-3'
+                    } shadow-2xl flex flex-col justify-between text-xs overflow-hidden`}
+                  >
+                    <div
+                      className={`studio-modal-header shrink-0 flex items-center justify-between gap-2 border-b border-[#99EEFF]/20 ${
+                        isShortLandscape ? 'pb-1.5' : 'pb-2.5'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 text-[#F57E00] font-heading font-bold text-xs sm:text-sm min-w-0">
+                        <HelpCircle className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{t.inspectionBay.tutorialTitle}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsBlenderTutorialOpen(false)}
+                        aria-label={t.inspectionBay.closeTutorial}
+                        className={`viewer-focus-ring ${
+                          isShortLandscape ? 'min-h-[28px] min-w-[28px]' : 'min-h-[36px] min-w-[36px]'
+                        } rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-slate-200 flex items-center justify-center shrink-0 cursor-pointer`}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </div>
+
+                    {/* Desktop 3-Column Row */}
+                    <div className="studio-full-dock min-h-0">
+                      <div className="w-full grid grid-cols-3 gap-3 min-h-0">
+                        {tutorialSteps.map((step) => (
+                          <div
+                            key={step.num}
+                            className="p-3 rounded-lg bg-[#162937]/80 border border-[#99EEFF]/25 space-y-1.5 flex flex-col"
+                          >
+                            <span className="text-[10px] font-mono-telemetry font-bold text-[#F57E00]">
+                              PASO {step.num}
+                            </span>
+                            <strong className="text-[#99EEFF] text-xs font-heading leading-snug">
+                              {language === 'es' ? step.titleEs : step.titleEn}
+                            </strong>
+                            <p className="text-slate-200 text-[11px] leading-relaxed">
+                              {language === 'es' ? step.descEs : step.descEn}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Compact Interactive 3-Step Switcher (Mobile & Short Landscape) */}
+                    <div className={`studio-compact-dock flex-col ${isShortLandscape ? 'gap-1.5' : 'gap-2.5'} min-h-0 flex-1 overflow-hidden justify-center`}>
+                      <div className="grid grid-cols-3 gap-1.5 font-mono-telemetry text-[10px] shrink-0">
+                        {tutorialSteps.map((step, idx) => (
+                          <button
+                            key={step.num}
+                            type="button"
+                            onClick={() => setTutorialStep(idx as 0 | 1 | 2)}
+                            className={`viewer-focus-ring ${
+                              isShortLandscape ? 'min-h-[28px] text-[9.5px]' : 'min-h-[34px] text-[10px]'
+                            } px-2 rounded font-bold border truncate cursor-pointer ${
+                              tutorialStep === idx
+                                ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                                : 'bg-[#162937] text-slate-300 border-[#99EEFF]/25'
+                            }`}
+                          >
+                            {step.num}. {language === 'es' ? step.tabEs : step.tabEn}
+                          </button>
+                        ))}
+                      </div>
+                      <div
+                        className={`${
+                          isShortLandscape ? 'p-2 space-y-1' : 'p-3 space-y-1.5'
+                        } rounded-lg bg-[#162937]/85 border border-[#99EEFF]/25 overflow-hidden`}
+                      >
+                        <strong className={`text-[#99EEFF] ${isShortLandscape ? 'text-[11px]' : 'text-xs'} font-heading block`}>
+                          {language === 'es' ? currentTut.titleEs : currentTut.titleEn}
+                        </strong>
+                        <p className={`text-slate-200 ${isShortLandscape ? 'text-[10px] leading-snug line-clamp-3' : 'text-[11px] leading-relaxed'}`}>
+                          {language === 'es' ? currentTut.descEs : currentTut.descEn}
+                        </p>
+                      </div>
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => setIsBlenderTutorialOpen(false)}
-                      className="viewer-focus-ring min-h-[36px] min-w-[36px] rounded bg-[#244156] hover:bg-[#F57E00] hover:text-black text-slate-200 flex items-center justify-center cursor-pointer"
+                      className={`viewer-focus-ring shrink-0 w-full ${
+                        isShortLandscape ? 'min-h-[32px] py-1 text-[11px]' : 'min-h-[40px] py-1.5 text-xs'
+                      } px-4 rounded bg-[#99EEFF] hover:bg-white text-black font-heading font-bold cursor-pointer`}
                     >
-                      <X className="w-4 h-4" />
+                      {t.inspectionBay.closeTutorial}
                     </button>
                   </div>
-                  <ol className="space-y-2.5 text-slate-200 font-sans list-decimal pl-4 leading-relaxed">
-                    <li>
-                      <strong className="text-[#99EEFF]">
-                        {language === 'es'
-                          ? 'Separa cada pieza como objeto independiente:'
-                          : 'Keep functional parts as separate mesh objects:'}
-                      </strong>{' '}
-                      {language === 'es'
-                        ? 'En lugar de unir todo con Ctrl+J, mantén sub-ensambles lógicos (ej. head, torso, buttons) con orígenes centrados.'
-                        : 'Instead of joining everything with Ctrl+J, keep logical sub-assemblies (e.g. head, torso, buttons) with centered origins.'}
-                    </li>
-                    <li>
-                      <strong className="text-[#99EEFF]">
-                        {language === 'es'
-                          ? 'Nombra nodos con claridad:'
-                          : 'Name nodes clearly in the Outliner:'}
-                      </strong>{' '}
-                      {language === 'es'
-                        ? 'El inspector identifica piezas clicables por nombre de malla/nodo y las enlaza a la ficha educativa.'
-                        : 'The inspector matches clickable 3D parts by mesh/node name and links them to educational cards.'}
-                    </li>
-                    <li>
-                      <strong className="text-[#99EEFF]">
-                        {language === 'es'
-                          ? 'Exporta a GLB 2.0 + compresión DRACO:'
-                          : 'Export as glTF Binary (.glb) + DRACO:'}
-                      </strong>{' '}
-                      {language === 'es'
-                        ? 'Activa Compression en Blender glTF 2.0 Exporter y arrastra tu archivo directo al visor para auditarlo contra perfiles Khronos.'
-                        : 'Enable DRACO compression in Blender glTF 2.0 Exporter and drop your file directly into the viewport for live Khronos auditing.'}
-                    </li>
-                  </ol>
-                  <button
-                    type="button"
-                    onClick={() => setIsBlenderTutorialOpen(false)}
-                    className="viewer-focus-ring w-full min-h-[42px] px-4 py-2 rounded bg-[#99EEFF] hover:bg-white text-black font-heading font-bold text-xs cursor-pointer"
-                  >
-                    {t.inspectionBay.closeTutorial}
-                  </button>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {isBriefModalOpen && (
               <Suspense

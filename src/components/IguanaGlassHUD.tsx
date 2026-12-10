@@ -30,6 +30,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useInspectionData, type StudioOverlayDrawer } from '../context/InspectionDataContext';
 import { useQuality } from '../context/QualityContext';
 import { QualityTier } from '../quality/qualityProfiles';
+import { useViewportMode } from '../hooks/useViewportMode';
 import { PWAInstallButton } from './PWAInstallButton';
 import logoCompact from '../assets/images/iguananetconcept-removebg-preview2.png';
 
@@ -62,6 +63,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
     setIsStudioChromeHidden
   } = useInspectionData();
   const { mode, tier, selectManualTier, enableAutoMode } = useQuality();
+  const { isShortLandscape } = useViewportMode();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isQualityMenuOpen, setIsQualityMenuOpen] = useState(false);
 
@@ -147,12 +149,18 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
         />
       )}
       {/* Top Glass Navigation Bar */}
-      <div className="studio-hud-row relative z-40 mx-auto px-2 sm:px-4 lg:px-5 py-1.5 sm:py-2 max-w-none flex items-center justify-between gap-1.5 sm:gap-3 min-w-0 lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+      <div
+        className={`studio-hud-row relative z-40 mx-auto px-2 sm:px-4 lg:px-5 py-1.5 sm:py-2 max-w-none flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1.5 sm:gap-3 min-w-0 ${
+          isShortLandscape
+            ? 'flex-nowrap'
+            : 'lg:flex-nowrap lg:grid lg:grid-cols-[auto_minmax(0,1fr)_auto] xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'
+        }`}
+      >
         {/* Official IguanaNet Logo */}
         <button
           type="button"
           onClick={handleOpenStudio}
-          className="viewer-focus-ring min-h-[42px] min-w-[42px] flex items-center justify-center gap-2.5 bg-[#162937]/90 hover:bg-[#1a3142] backdrop-blur-md border border-[#99EEFF]/30 px-2 sm:px-3 py-1 clip-chamfer-45 shadow-lg transition-all duration-150 cursor-pointer group shrink-0 lg:justify-self-start"
+          className="studio-hud-logo viewer-focus-ring order-1 lg:order-none min-h-[40px] min-w-[40px] flex items-center justify-center gap-2.5 bg-[#162937]/90 hover:bg-[#1a3142] backdrop-blur-md border border-[#99EEFF]/30 px-2 sm:px-3 py-1 clip-chamfer-45 shadow-lg transition-all duration-150 cursor-pointer group shrink-0 lg:justify-self-start"
           title="IguanaNet - Luis Casanova 3D Studio"
           aria-label="IguanaNet - Estudio 3D"
         >
@@ -161,21 +169,24 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             alt="IguanaNet Logo"
             className="h-7 sm:h-8 w-auto object-contain filter drop-shadow-[0_0_10px_rgba(153,238,255,0.4)]"
           />
-          <div className="hidden xl:flex flex-col text-left border-l border-[#99EEFF]/20 pl-2.5">
-            <span className="font-heading font-black text-white text-xs tracking-wider group-hover:text-[#99EEFF] transition-colors duration-150">
-              LUIS CASANOVA
-            </span>
-            <span className="text-[10px] font-mono-telemetry text-slate-400">
-              {t.hud.roleSubtitle}
-            </span>
-          </div>
+          {!isShortLandscape && (
+            <div className="hidden xl:flex flex-col text-left border-l border-[#99EEFF]/20 pl-2.5">
+              <span className="font-heading font-black text-white text-xs tracking-wider group-hover:text-[#99EEFF] transition-colors duration-150">
+                LUIS CASANOVA
+              </span>
+              <span className="text-[10px] font-mono-telemetry text-slate-400">
+                {t.hud.roleSubtitle}
+              </span>
+            </div>
+          )}
         </button>
 
-        {/* Desktop Workspace / Overlay Navigation Tabs (>= 1024px) */}
-        <nav
-          aria-label={language === 'es' ? 'Navegación principal del estudio' : 'Main studio navigation'}
-          className="hidden lg:flex lg:justify-self-center items-center gap-1 bg-[#162937]/90 backdrop-blur-md border border-[#99EEFF]/30 p-1 clip-chamfer-45 shadow-lg text-xs font-mono-telemetry whitespace-nowrap"
-        >
+        {/* Desktop Workspace / Overlay Navigation Tabs (>= 1024px & tall) */}
+        {!isShortLandscape && (
+          <nav
+            aria-label={language === 'es' ? 'Navegación principal del estudio' : 'Main studio navigation'}
+            className="hidden lg:flex order-2 lg:order-none lg:justify-self-center items-center gap-1 bg-[#162937]/90 backdrop-blur-md border border-[#99EEFF]/30 p-1 clip-chamfer-45 shadow-lg text-xs font-mono-telemetry whitespace-nowrap"
+          >
           <button
             type="button"
             onClick={handleOpenStudio}
@@ -222,14 +233,15 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             <span>{t.hud.navRoadmapDrawer}</span>
           </button>
         </nav>
+        )}
 
         {/* Tactical Controls & Top Bar Language Switcher */}
-        <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 lg:justify-self-end">
+        <div className="studio-hud-actions order-2 lg:order-none ml-auto lg:ml-0 flex items-center gap-1 sm:gap-1.5 min-w-0 lg:justify-self-end">
           {/* Compact Single-Tap Language Toggle */}
           <button
             type="button"
             onClick={() => handleSetLang(language === 'es' ? 'en' : 'es')}
-            className="viewer-focus-ring flex sm:hidden lg:max-[95.9375rem]:flex min-h-[40px] min-w-[40px] px-2 bg-[#162937]/95 border border-[#99EEFF]/45 rounded font-mono-telemetry text-xs font-bold text-[#99EEFF] items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
+            className="studio-hide-short-landscape viewer-focus-ring flex sm:hidden lg:max-[95.9375rem]:flex min-h-[40px] min-w-[40px] px-2 bg-[#162937]/95 border border-[#99EEFF]/45 rounded font-mono-telemetry text-xs font-bold text-[#99EEFF] items-center justify-center shrink-0 transition-colors duration-150 cursor-pointer"
             title={t.hud.langToggleTooltip}
             aria-label={t.hud.langToggleTooltip}
           >
@@ -238,7 +250,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
 
           {/* Desktop Bilingual Switcher: [ ES | EN ] */}
           <div
-            className="hidden sm:flex lg:max-[95.9375rem]:hidden items-center bg-[#162937]/95 hover:bg-[#1a3142] border border-[#99EEFF]/40 rounded p-0.5 shadow-md font-mono-telemetry text-xs transition-all duration-150"
+            className="studio-hide-short-landscape hidden sm:flex lg:max-[95.9375rem]:hidden items-center bg-[#162937]/95 hover:bg-[#1a3142] border border-[#99EEFF]/40 rounded p-0.5 shadow-md font-mono-telemetry text-xs transition-all duration-150"
             title={t.hud.langToggleTooltip}
           >
             <Globe className="hidden min-[100rem]:block w-3.5 h-3.5 text-[#99EEFF] mx-1.5 shrink-0" />
@@ -285,7 +297,9 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             title={t.hud.briefTooltip}
           >
             <Briefcase className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline lg:max-[95.9375rem]:hidden">{t.hud.briefBtn}</span>
+            {!isShortLandscape && (
+              <span className="hidden sm:inline lg:max-[95.9375rem]:hidden">{t.hud.briefBtn}</span>
+            )}
           </button>
 
           {/* Re-open Gatekeeper Intro */}
@@ -314,7 +328,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
               onToggleMute();
               soundEngine.playClickSound();
             }}
-            className={`viewer-focus-ring min-h-[40px] min-w-[40px] p-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded flex items-center justify-center transition-colors duration-150 shrink-0 cursor-pointer ${
+            className={`studio-hide-short-landscape viewer-focus-ring min-h-[40px] min-w-[40px] p-2 bg-[#162937]/90 hover:bg-[#244156] border border-[#99EEFF]/30 rounded flex items-center justify-center transition-colors duration-150 shrink-0 cursor-pointer ${
               isMuted ? 'text-slate-500' : 'text-[#99EEFF]'
             }`}
             title={isMuted ? t.hud.audioTooltipOff : t.hud.audioTooltipOn}
@@ -343,7 +357,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
           </button>
 
           {/* Manual Quality Selector Popover Trigger */}
-          <div className="relative hidden sm:block shrink-0">
+          <div className="studio-hide-short-landscape relative hidden sm:block shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -444,7 +458,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             </span>
           </button>
 
-          {/* Mobile Drawer + Quality Menu Trigger (< 1024px) */}
+          {/* Mobile Drawer + Quality Menu Trigger (< 1024px or short landscape) */}
           <button
             type="button"
             onClick={() => {
@@ -454,7 +468,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             }}
             aria-expanded={isMobileMenuOpen}
             aria-label={language === 'es' ? 'Menú de portafolio y calidad' : 'Portfolio & quality menu'}
-            className={`viewer-focus-ring lg:hidden min-h-[40px] min-w-[40px] px-2 border rounded flex items-center justify-center gap-1 transition-colors duration-150 shrink-0 cursor-pointer ${
+            className={`viewer-focus-ring ${isShortLandscape ? 'flex' : 'lg:hidden flex'} min-h-[40px] min-w-[40px] px-2 border rounded items-center justify-center gap-1 transition-colors duration-150 shrink-0 cursor-pointer ${
               isMobileMenuOpen
                 ? 'bg-[#F57E00] text-black border-[#F57E00]'
                 : 'bg-[#162937]/90 hover:bg-[#244156] border-[#99EEFF]/35 text-[#99EEFF]'
@@ -466,80 +480,92 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             </span>
           </button>
         </div>
+
+        {/* Mobile / Tablet Zero-Scroll Workspace Mode Switcher (< 1024px or short landscape) */}
+        <div
+          role="tablist"
+          aria-label={language === 'es' ? 'Paneles del estudio' : 'Studio panels'}
+          className={`studio-hud-tabs ${isShortLandscape ? 'grid' : 'lg:hidden grid'} order-3 w-full grid-cols-3 gap-1 font-mono-telemetry text-[11px]`}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileStudioTab === 'catalog' && activeOverlayDrawer === 'none'}
+            onClick={() => {
+              soundEngine.playClickSound();
+              setActiveOverlayDrawer('none');
+              setMobileStudioTab('catalog');
+            }}
+            className={`viewer-focus-ring min-h-[38px] px-1.5 sm:px-2 py-1 rounded border font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
+              mobileStudioTab === 'catalog' && activeOverlayDrawer === 'none'
+                ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                : 'bg-[#162937]/80 text-slate-300 border-[#99EEFF]/25'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              {isShortLandscape
+                ? language === 'es'
+                  ? 'Modelos'
+                  : 'Models'
+                : language === 'es'
+                  ? 'Modelos (9)'
+                  : 'Models (9)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileStudioTab === 'viewer' && activeOverlayDrawer === 'none'}
+            onClick={() => {
+              soundEngine.playClickSound();
+              setActiveOverlayDrawer('none');
+              setMobileStudioTab('viewer');
+            }}
+            className={`viewer-focus-ring min-h-[38px] px-1.5 sm:px-2 py-1 rounded border font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
+              mobileStudioTab === 'viewer' && activeOverlayDrawer === 'none'
+                ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                : 'bg-[#162937]/80 text-slate-300 border-[#99EEFF]/25'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{language === 'es' ? 'Visor 3D' : '3D Viewer'}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobileStudioTab === 'inspector' && activeOverlayDrawer === 'none'}
+            onClick={() => {
+              soundEngine.playClickSound();
+              setActiveOverlayDrawer('none');
+              setMobileStudioTab('inspector');
+            }}
+            className={`viewer-focus-ring min-h-[38px] px-1.5 sm:px-2 py-1 rounded border font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-colors cursor-pointer ${
+              mobileStudioTab === 'inspector' && activeOverlayDrawer === 'none'
+                ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
+                : 'bg-[#162937]/80 text-slate-300 border-[#99EEFF]/25'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{language === 'es' ? 'Aprender' : 'Learn'}</span>
+          </button>
+        </div>
       </div>
 
-      {/* Mobile / Tablet Zero-Scroll Workspace Mode Switcher (< 1024px) */}
-      <div
-        role="tablist"
-        aria-label={language === 'es' ? 'Paneles del estudio' : 'Studio panels'}
-        className="studio-hud-tabs lg:hidden grid grid-cols-3 gap-1 px-2 pb-1.5 font-mono-telemetry text-[11px]"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mobileStudioTab === 'catalog' && activeOverlayDrawer === 'none'}
-          onClick={() => {
-            soundEngine.playClickSound();
-            setActiveOverlayDrawer('none');
-            setMobileStudioTab('catalog');
-          }}
-          className={`viewer-focus-ring min-h-[38px] px-2 py-1 rounded border font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-            mobileStudioTab === 'catalog' && activeOverlayDrawer === 'none'
-              ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
-              : 'bg-[#162937]/80 text-slate-300 border-[#99EEFF]/25'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{language === 'es' ? 'Modelos (9)' : 'Models (9)'}</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mobileStudioTab === 'viewer' && activeOverlayDrawer === 'none'}
-          onClick={() => {
-            soundEngine.playClickSound();
-            setActiveOverlayDrawer('none');
-            setMobileStudioTab('viewer');
-          }}
-          className={`viewer-focus-ring min-h-[38px] px-2 py-1 rounded border font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-            mobileStudioTab === 'viewer' && activeOverlayDrawer === 'none'
-              ? 'bg-[#F57E00] text-black border-[#F57E00]'
-              : 'bg-[#162937]/80 text-slate-300 border-[#99EEFF]/25'
-          }`}
-        >
-          <Eye className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{language === 'es' ? 'Visor 3D' : '3D Viewer'}</span>
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mobileStudioTab === 'inspector' && activeOverlayDrawer === 'none'}
-          onClick={() => {
-            soundEngine.playClickSound();
-            setActiveOverlayDrawer('none');
-            setMobileStudioTab('inspector');
-          }}
-          className={`viewer-focus-ring min-h-[38px] px-2 py-1 rounded border font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-            mobileStudioTab === 'inspector' && activeOverlayDrawer === 'none'
-              ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
-              : 'bg-[#162937]/80 text-slate-300 border-[#99EEFF]/25'
-          }`}
-        >
-          <BookOpen className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">{language === 'es' ? 'Aprender' : 'Learn'}</span>
-        </button>
-      </div>
-
-      {/* Dropdown Navigation Panel for < 1024px */}
+      {/* Zero-Scroll Dropdown Navigation Panel (< 1024px or short landscape) */}
       {isMobileMenuOpen && (
-        <div className="lg:hidden absolute right-2 top-full mt-1 z-50">
+        <div className={`${isShortLandscape ? 'block' : 'lg:hidden'} absolute right-2 top-full mt-1 z-50`}>
           <nav
             aria-label={language === 'es' ? 'Navegación móvil' : 'Mobile navigation'}
-            className="w-[min(calc(100vw-1rem),310px)] max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain bg-[#0e1b24]/98 backdrop-blur-xl border border-[#99EEFF]/40 rounded-lg p-2 shadow-2xl flex flex-col gap-1.5 font-mono-telemetry text-xs"
+            className={`${
+              isShortLandscape
+                ? 'w-[min(calc(100vw-1rem),440px)] max-h-[calc(100dvh-2.75rem)] p-1.5 gap-1 text-[10px]'
+                : 'w-[min(calc(100vw-1rem),390px)] max-h-[calc(100dvh-3.5rem)] p-2 gap-1.5 text-[11px]'
+            } overflow-hidden bg-[#0e1b24]/98 backdrop-blur-xl border border-[#99EEFF]/40 rounded-lg shadow-2xl flex flex-col font-mono-telemetry`}
           >
-            <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#99EEFF]/20">
+            <div className={`flex items-center justify-between gap-2 border-b border-[#99EEFF]/20 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
               <span className="px-1 text-[10px] font-bold text-[#99EEFF] uppercase tracking-wider">
                 {language === 'es' ? 'Menú del estudio' : 'Studio Menu'}
               </span>
@@ -547,48 +573,103 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                 type="button"
                 onClick={() => setIsMobileMenuOpen(false)}
                 aria-label={language === 'es' ? 'Cerrar menú' : 'Close menu'}
-                className="viewer-focus-ring min-h-[36px] min-w-[36px] rounded bg-[#162937] hover:bg-[#244156] text-slate-200 border border-[#99EEFF]/30 flex items-center justify-center cursor-pointer"
+                className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] min-w-[26px]' : 'min-h-[34px] min-w-[34px]'} rounded bg-[#162937] hover:bg-[#244156] text-slate-200 border border-[#99EEFF]/30 flex items-center justify-center cursor-pointer`}
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={handleHideChrome}
-              className="viewer-focus-ring min-h-[42px] px-3 py-2 rounded bg-[#244156]/90 hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/35 font-bold flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer"
-            >
-              <EyeOff className="w-4 h-4 shrink-0" />
-              <span className="truncate">
-                {language === 'es' ? 'Ocultar todos los menús' : 'Hide all menus'}
-              </span>
-            </button>
+            {/* Quick Language + Audio Row (+ Hide Menus inline on Short Landscape) */}
+            <div className={`grid ${isShortLandscape ? 'grid-cols-[1fr_auto_auto]' : 'grid-cols-[1fr_auto]'} gap-1.5`}>
+              <div className="grid grid-cols-2 gap-1 bg-[#162937]/80 border border-[#99EEFF]/25 rounded p-0.5">
+                <button
+                  type="button"
+                  onClick={() => handleSetLang('es')}
+                  className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px]' : 'min-h-[34px]'} rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                    language === 'es' ? 'bg-[#99EEFF] text-black' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  ESPAÑOL
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetLang('en')}
+                  className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px]' : 'min-h-[34px]'} rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                    language === 'en' ? 'bg-[#99EEFF] text-black' : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  ENGLISH
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleMute();
+                  soundEngine.playClickSound();
+                }}
+                aria-label={isMuted ? t.hud.audioTooltipOff : t.hud.audioTooltipOn}
+                className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[28px] min-w-[32px]' : 'min-h-[36px] min-w-[40px]'} px-2 rounded border flex items-center justify-center transition-colors cursor-pointer ${
+                  isMuted
+                    ? 'bg-[#162937]/60 border-slate-600/40 text-slate-400'
+                    : 'bg-[#162937] border-[#99EEFF]/35 text-[#99EEFF]'
+                }`}
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
+              {isShortLandscape && (
+                <button
+                  type="button"
+                  onClick={handleHideChrome}
+                  className="viewer-focus-ring min-h-[28px] px-2 rounded bg-[#244156]/90 hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/35 font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{language === 'es' ? 'Ocultar' : 'Hide UI'}</span>
+                </button>
+              )}
+            </div>
 
-            <button
-              type="button"
-              onClick={handleOpenStudio}
-              className="viewer-focus-ring min-h-[42px] px-3 py-2 rounded bg-[#162937]/80 hover:bg-[#244156] text-[#99EEFF] font-bold flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer"
-            >
-              <Eye className="w-4 h-4 text-[#F57E00] shrink-0" />
-              <span className="truncate">{t.hud.navStudio}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleDrawer('profile')}
-              className="viewer-focus-ring min-h-[42px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer"
-            >
-              <User className="w-4 h-4 text-[#99EEFF] shrink-0" />
-              <span className="truncate">{t.hud.navProfileDrawer}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleDrawer('roadmap')}
-              className="viewer-focus-ring min-h-[42px] px-3 py-2 rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer"
-            >
-              <Rocket className="w-4 h-4 text-[#F57E00] shrink-0" />
-              <span className="truncate">{t.hud.navRoadmapDrawer}</span>
-            </button>
-            <div className="border-t border-[#99EEFF]/20 pt-1.5 space-y-1.5">
+            {/* Primary Navigation Grid (3-col in Short Landscape, 2-col in Portrait) */}
+            <div className={`grid ${isShortLandscape ? 'grid-cols-3 gap-1' : 'grid-cols-2 gap-1.5'}`}>
+              {!isShortLandscape && (
+                <button
+                  type="button"
+                  onClick={handleHideChrome}
+                  className="viewer-focus-ring min-h-[38px] px-2.5 py-1.5 rounded bg-[#244156]/90 hover:bg-[#F57E00] hover:text-black text-[#99EEFF] border border-[#99EEFF]/35 font-bold flex items-center gap-1.5 text-left transition-colors duration-150 cursor-pointer"
+                >
+                  <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {language === 'es' ? 'Ocultar menús' : 'Hide menus'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleOpenStudio}
+                className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[30px] px-2 py-1' : 'min-h-[38px] px-2.5 py-1.5'} rounded bg-[#162937]/80 hover:bg-[#244156] text-[#99EEFF] font-bold flex items-center gap-1.5 text-left transition-colors duration-150 cursor-pointer`}
+              >
+                <Eye className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
+                <span className="truncate">{t.hud.navStudio}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleToggleDrawer('profile')}
+                className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[30px] px-2 py-1' : 'min-h-[38px] px-2.5 py-1.5'} rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center gap-1.5 text-left transition-colors duration-150 cursor-pointer`}
+              >
+                <User className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
+                <span className="truncate">{t.hud.navProfileDrawer}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleToggleDrawer('roadmap')}
+                className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[30px] px-2 py-1' : 'min-h-[38px] px-2.5 py-1.5'} rounded bg-[#162937]/60 hover:bg-[#244156] text-slate-200 flex items-center gap-1.5 text-left transition-colors duration-150 cursor-pointer`}
+              >
+                <Rocket className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
+                <span className="truncate">{t.hud.navRoadmapDrawer}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -596,42 +677,43 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                   setIsMobileMenuOpen(false);
                   onOpenGatekeeper();
                 }}
-                className="viewer-focus-ring w-full min-h-[42px] px-3 py-2 rounded bg-[#244156]/80 hover:bg-[#2e526d] text-slate-100 flex items-center gap-2 text-left transition-colors duration-150 cursor-pointer"
+                className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[30px] px-2 py-1' : 'min-h-[38px] px-2.5 py-1.5'} rounded bg-[#244156]/80 hover:bg-[#2e526d] text-slate-100 flex items-center gap-1.5 text-left transition-colors duration-150 cursor-pointer`}
               >
-                <Terminal className="w-4 h-4 text-[#99EEFF] shrink-0" />
-                <span>{t.hud.introGate}</span>
+                <Terminal className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
+                <span className="truncate">{t.hud.introGate}</span>
               </button>
+
               <PWAInstallButton
                 variant="menu"
                 onActionStart={() => setIsMobileMenuOpen(false)}
               />
             </div>
 
-            {/* Quality Profile Selector inside <1024px HUD menu */}
-            <div className="border-t border-[#99EEFF]/20 pt-2 space-y-1.5">
+            {/* Quality Profile 4-Column Bar */}
+            <div className={`border-t border-[#99EEFF]/20 ${isShortLandscape ? 'pt-1 space-y-0.5' : 'pt-1.5 space-y-1'}`}>
               <div className="px-1 flex items-center justify-between text-[10px] text-[#F57E00] font-bold">
                 <span className="flex items-center gap-1">
-                  <Gauge className="w-3.5 h-3.5" />
+                  <Gauge className="w-3 h-3" />
                   <span>{t.hud.qualityBtn}</span>
                 </span>
-                <span className="text-slate-400 font-normal">
+                <span className="text-slate-400 font-normal truncate">
                   {mode === 'auto' ? `AUTO · ${tierLabel(tier)}` : tierLabel(tier)}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-4 gap-1">
                 <button
                   type="button"
                   onClick={() => {
                     soundEngine.playClickSound();
                     enableAutoMode();
                   }}
-                  className={`viewer-focus-ring min-h-[40px] px-2 py-1.5 rounded text-[11px] font-bold border flex items-center justify-center gap-1 transition-colors duration-150 cursor-pointer ${
+                  className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] text-[9.5px]' : 'min-h-[34px] text-[10px]'} px-1 py-0.5 rounded font-bold border flex items-center justify-center transition-colors duration-150 cursor-pointer ${
                     mode === 'auto'
                       ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
                       : 'bg-[#162937]/70 text-slate-200 border-[#99EEFF]/25'
                   }`}
                 >
-                  <span>{t.hud.qualityAuto}</span>
+                  <span className="truncate">AUTO</span>
                 </button>
                 {(['HIGH', 'MEDIUM', 'LOW'] as QualityTier[]).map((opt) => {
                   const isSelectedManual = mode === 'manual' && tier === opt;
@@ -643,13 +725,13 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
                         soundEngine.playClickSound();
                         selectManualTier(opt);
                       }}
-                      className={`viewer-focus-ring min-h-[40px] px-2 py-1.5 rounded text-[11px] font-bold border flex items-center justify-center transition-colors duration-150 cursor-pointer ${
+                      className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] text-[9.5px]' : 'min-h-[34px] text-[10px]'} px-1 py-0.5 rounded font-bold border flex items-center justify-center transition-colors duration-150 cursor-pointer ${
                         isSelectedManual
                           ? 'bg-[#F57E00] text-black border-[#F57E00]'
                           : 'bg-[#162937]/70 text-slate-200 border-[#99EEFF]/25'
                       }`}
                     >
-                      <span>{tierLabel(opt)}</span>
+                      <span className="truncate">{tierLabel(opt)}</span>
                     </button>
                   );
                 })}

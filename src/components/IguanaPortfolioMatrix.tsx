@@ -19,6 +19,7 @@ import {
 import { soundEngine } from '../services/sound-effects';
 import { useLanguage } from '../context/LanguageContext';
 import { useInspectionData } from '../context/InspectionDataContext';
+import { useViewportMode } from '../hooks/useViewportMode';
 import {
   BLENDER_MODELS_REGISTRY,
   BuiltinModelId,
@@ -83,6 +84,7 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
 }) => {
   const { t, language } = useLanguage();
   const { mobileStudioTab, setMobileStudioTab, setActiveOverlayDrawer } = useInspectionData();
+  const { isShortLandscape } = useViewportMode();
 
   const [selectedInspectModel, setSelectedInspectModel] = useState<BuiltinModelId>(() => {
     if (typeof window !== 'undefined') {
@@ -353,43 +355,73 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
       className="h-full min-h-0 flex flex-col bg-[#0e1b24]/92 backdrop-blur-xl border border-[#99EEFF]/30 rounded-lg overflow-hidden shadow-2xl"
     >
       {/* Rail Header + Search + Category Filter Strip */}
-      <div className="shrink-0 bg-[#162937]/90 border-b border-[#99EEFF]/25 p-3 space-y-2.5">
+      <div
+        className={`shrink-0 bg-[#162937]/90 border-b border-[#99EEFF]/25 ${
+          isShortLandscape ? 'px-2 py-1.5 space-y-1' : 'p-2.5 sm:p-3 space-y-2 sm:space-y-2.5'
+        }`}
+      >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Layers className="w-4 h-4 text-[#F57E00] shrink-0" />
-            <h2 className="font-heading font-bold text-white text-xs tracking-wider uppercase truncate">
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            <Layers className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
+            <h2 className={`font-heading font-bold text-white ${isShortLandscape ? 'text-[11px]' : 'text-xs'} tracking-wider uppercase truncate`}>
               {language === 'es' ? 'CATÁLOGO 3D' : '3D CATALOG'}
             </h2>
           </div>
+
+          {isShortLandscape && (
+            <div className="relative flex-1 max-w-[240px]">
+              <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={language === 'es' ? 'Buscar prop...' : 'Search prop...'}
+                className="viewer-focus-ring w-full pl-6 pr-6 py-1 rounded bg-[#091218] border border-[#99EEFF]/25 text-[10px] font-mono-telemetry text-slate-100 placeholder:text-slate-500"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label={language === 'es' ? 'Limpiar búsqueda' : 'Clear search'}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          )}
+
           <span className="px-2 py-0.5 rounded bg-[#091218] border border-[#99EEFF]/30 font-mono-telemetry text-[10px] font-bold text-[#99EEFF] shrink-0">
             {filteredArtworks.length} / {artworks.length}
           </span>
         </div>
 
-        {/* Search Input */}
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={language === 'es' ? 'Buscar prop o categoría...' : 'Search prop or category...'}
-            className="viewer-focus-ring w-full pl-8 pr-7 py-1.5 rounded bg-[#091218] border border-[#99EEFF]/25 text-[11px] font-mono-telemetry text-slate-100 placeholder:text-slate-500"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label={language === 'es' ? 'Limpiar búsqueda' : 'Clear search'}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
+        {/* Search Input (Standard Tall Portrait & Desktop Rail) */}
+        {!isShortLandscape && (
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={language === 'es' ? 'Buscar prop o categoría...' : 'Search prop or category...'}
+              className="viewer-focus-ring w-full pl-8 pr-7 py-1.5 rounded bg-[#091218] border border-[#99EEFF]/25 text-[11px] font-mono-telemetry text-slate-100 placeholder:text-slate-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label={language === 'es' ? 'Limpiar búsqueda' : 'Clear search'}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        )}
 
-        {/* Horizontal Filter Strip (never crowds cards) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 touch-pan-x">
+        {/* Horizontal Filter Strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-pan-x">
           {filterOptions.map((opt) => {
             const active = selectedFilter === opt.id;
             return (
@@ -400,7 +432,9 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                   soundEngine.playClickSound();
                   setSelectedFilter(opt.id);
                 }}
-                className={`viewer-focus-ring min-h-[34px] lg:min-h-[30px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry font-bold border whitespace-nowrap shrink-0 flex items-center gap-1 transition-colors cursor-pointer ${
+                className={`viewer-focus-ring ${
+                  isShortLandscape ? 'min-h-[26px] px-2 py-0.5 text-[9.5px]' : 'min-h-[34px] lg:min-h-[30px] px-2.5 py-1 text-[10px]'
+                } rounded font-mono-telemetry font-bold border whitespace-nowrap shrink-0 flex items-center gap-1 transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#F57E00] text-black border-[#F57E00]'
                     : 'bg-[#091218]/80 text-slate-300 border-[#99EEFF]/25 hover:border-[#99EEFF] hover:text-white'
@@ -416,8 +450,8 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Model Cards List (overscroll-contain) */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 space-y-2">
+      {/* Scrollable Model Cards List (overscroll-contain; 2-col on tablet/landscape, 1-col on phone & desktop rail) */}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 sm:p-2.5">
         {filteredArtworks.length === 0 ? (
           <div className="p-6 text-center space-y-2.5">
             <Box className="w-7 h-7 text-slate-500 mx-auto" />
@@ -438,7 +472,14 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
             </button>
           </div>
         ) : (
-          filteredArtworks.map((art) => {
+          <div
+            className={`grid gap-1.5 sm:gap-2 ${
+              isShortLandscape
+                ? 'grid-cols-2 min-[740px]:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-1'
+            }`}
+          >
+            {filteredArtworks.map((art) => {
             const isActive = selectedInspectModel === art.modelTarget;
             return (
               <button
@@ -446,7 +487,7 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                 type="button"
                 onClick={() => handleInspectArtwork(art.modelTarget)}
                 aria-pressed={isActive}
-                className={`viewer-focus-ring w-full p-2.5 rounded-lg border text-left transition-all duration-150 cursor-pointer flex items-center gap-2.5 group ${
+                className={`viewer-focus-ring w-full ${isShortLandscape ? 'p-1.5 gap-2' : 'p-2.5 gap-2.5'} rounded-lg border text-left transition-all duration-150 cursor-pointer flex items-center group ${
                   isActive
                     ? 'bg-[#162937] border-[#99EEFF] shadow-[0_0_16px_rgba(153,238,255,0.22)]'
                     : 'bg-[#091218]/65 border-[#99EEFF]/20 hover:bg-[#162937]/90 hover:border-[#99EEFF]/50'
@@ -454,7 +495,7 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
               >
                 {/* Thumbnail */}
                 <div
-                  className={`relative w-14 h-14 rounded overflow-hidden border shrink-0 bg-[#0b1720] ${
+                  className={`relative ${isShortLandscape ? 'w-11 h-11' : 'w-14 h-14'} rounded overflow-hidden border shrink-0 bg-[#0b1720] ${
                     isActive ? 'border-[#99EEFF]' : 'border-[#99EEFF]/25'
                   }`}
                 >
@@ -473,24 +514,24 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                 </div>
 
                 {/* Details */}
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center justify-between gap-1.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center justify-between gap-1">
                     <span className="text-[9px] font-mono-telemetry text-[#99EEFF] uppercase truncate">
                       {art.category}
                     </span>
                     {art.isExplosible && (
-                      <span className="px-1.5 py-0.2 rounded bg-[#F57E00]/20 border border-[#F57E00]/55 text-[#F57E00] font-mono-telemetry text-[9px] font-bold flex items-center gap-0.5 shrink-0">
+                      <span className="px-1 py-0.2 rounded bg-[#F57E00]/20 border border-[#F57E00]/55 text-[#F57E00] font-mono-telemetry text-[8.5px] font-bold flex items-center gap-0.5 shrink-0">
                         <Split className="w-2.5 h-2.5" />
                         <span>{language === 'es' ? 'DESPIECE' : 'EXPLODE'}</span>
                       </span>
                     )}
                   </div>
 
-                  <h3 className="font-heading font-bold text-white text-xs leading-snug line-clamp-2 group-hover:text-[#99EEFF] transition-colors">
+                  <h3 className={`font-heading font-bold text-white ${isShortLandscape ? 'text-[11px] line-clamp-1' : 'text-xs line-clamp-2'} leading-snug group-hover:text-[#99EEFF] transition-colors`}>
                     {art.title}
                   </h3>
 
-                  <div className="flex items-center justify-between gap-2 text-[10px] font-mono-telemetry text-slate-400">
+                  <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono-telemetry text-slate-400">
                     <span>{art.specs.triangles}</span>
                     <span className={isActive ? 'text-[#F57E00] font-bold' : 'text-slate-300'}>
                       {art.specs.sizeMb}
@@ -499,12 +540,13 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
                 </div>
               </button>
             );
-          })
+          })}
+          </div>
         )}
       </div>
 
-      {/* Pinned Footer CTA to Author Profile & Manifesto Overlay */}
-      <div className="shrink-0 bg-[#162937]/85 border-t border-[#99EEFF]/20 p-2.5">
+      {/* Pinned Footer CTA to Author Profile & Manifesto Overlay (Desktop Rail) */}
+      <div className="hidden lg:block shrink-0 bg-[#162937]/85 border-t border-[#99EEFF]/20 p-2.5">
         <button
           type="button"
           onClick={() => {
