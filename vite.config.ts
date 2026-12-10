@@ -20,7 +20,7 @@ export default defineConfig({
         'pwa-maskable-512x512.png',
       ],
       manifest: {
-        id: '/Iguananet/',
+        id: '/IguananetApp/',
         name: 'IguanaNet · Luis Casanova 3D',
         short_name: 'IguanaNet',
         description:
@@ -29,8 +29,8 @@ export default defineConfig({
         background_color: '#091218',
         display: 'standalone',
         display_override: ['standalone', 'minimal-ui'],
-        start_url: '/Iguananet/',
-        scope: '/Iguananet/',
+        start_url: '/IguananetApp/',
+        scope: '/IguananetApp/',
         icons: [
           {
             src: 'pwa-192x192.png',
