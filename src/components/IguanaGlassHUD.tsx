@@ -549,7 +549,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{language === 'es' ? 'Aprender' : 'Learn'}</span>
+            <span className="truncate">{language === 'es' ? 'Información' : 'Information'}</span>
           </button>
         </div>
       </div>

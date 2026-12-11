@@ -461,7 +461,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const getSharedDracoLoader = useCallback((): DRACOLoader => {
     if (!dracoLoaderRef.current) {
       const loader = new DRACOLoader();
-      loader.setDecoderPath(`${import.meta.env.BASE_URL}draco/`);
+      const base = import.meta.env.BASE_URL || '/';
+      const cleanBase = base.endsWith('/') ? base : `${base}/`;
+      loader.setDecoderPath(`${cleanBase}draco/`);
       loader.preload();
       dracoLoaderRef.current = loader;
     }
