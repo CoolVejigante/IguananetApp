@@ -226,6 +226,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     report: null,
     errorMessage: null
   });
+  const validationStateRef = useRef(validationState);
+  validationStateRef.current = validationState;
   const [isValidatorDropdownOpen, setIsValidatorDropdownOpen] = useState<boolean>(false);
   const [activeReport, setActiveReport] = useState<AuditReportData | null>(null);
 
@@ -1903,33 +1905,40 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         const gltfLoader = new GLTFLoader();
         gltfLoader.setDRACOLoader(dracoLoader);
         gltfLoader.setCrossOrigin('anonymous');
-        gltfLoader.parse(
-          cached.buffer,
-          '',
-          (gltf) => {
-            if (isDisposed) {
-              disposeObject3D(gltf.scene);
-              return;
+        try {
+          gltfLoader.parse(
+            cached.buffer,
+            '',
+            (gltf) => {
+              if (isDisposed) {
+                disposeObject3D(gltf.scene);
+                return;
+              }
+              const hasDraco = Boolean(
+                gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
+              );
+              processLoadedAsset(
+                gltf.scene,
+                cached.fileName === meta?.fileName ? `${meta.title} (${meta.fileName})` : cached.fileName,
+                hasDraco,
+                meta?.targetScale ?? 3.2,
+                isWireframeRef.current,
+                undefined,
+                cached.buffer ? cached.buffer.byteLength : null
+              );
+            },
+            () => {
+              if (!isDisposed) {
+                loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+              }
             }
-            const hasDraco = Boolean(
-              gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
-            );
-            processLoadedAsset(
-              gltf.scene,
-              cached.fileName === meta?.fileName ? `${meta.title} (${meta.fileName})` : cached.fileName,
-              hasDraco,
-              meta?.targetScale ?? 3.2,
-              isWireframeRef.current,
-              undefined,
-              cached.buffer ? cached.buffer.byteLength : null
-            );
-          },
-          () => {
-            if (!isDisposed) {
-              loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
-            }
+          );
+        } catch (err) {
+          console.error('[Iguana3D] Error rehidratando GLTF/GLB:', err);
+          if (!isDisposed) {
+            loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
           }
-        );
+        }
       } else if (cached?.kind === 'procedural') {
         const fallbackGroup = buildCompositeModel(activeModelIdRef.current, isWireframeRef.current);
         scene.add(fallbackGroup);
@@ -1941,26 +1950,36 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         const pendingUpload = uploadedFileRef.current;
         void Promise.resolve().then(async () => {
           if (isDisposed) return;
-          const ext = pendingUpload.name.split('.').pop()?.toLowerCase();
-          if (ext === 'obj') {
-            const [text, { OBJLoader }] = await Promise.all([
-              pendingUpload.text(),
-              import('three/examples/jsm/loaders/OBJLoader.js')
-            ]);
+          try {
+            const ext = pendingUpload.name.split('.').pop()?.toLowerCase();
+            if (ext === 'obj') {
+              const [text, { OBJLoader }] = await Promise.all([
+                pendingUpload.text(),
+                import('three/examples/jsm/loaders/OBJLoader.js')
+              ]);
+              if (isDisposed) return;
+              const obj = new OBJLoader().parse(text);
+              processLoadedAsset(obj, pendingUpload.name, false, 3.2, isWireframeRef.current, 'SIN COMPRESIÓN', pendingUpload.size);
+            } else if (ext === 'stl') {
+              const [buffer, { STLLoader }] = await Promise.all([
+                pendingUpload.arrayBuffer(),
+                import('three/examples/jsm/loaders/STLLoader.js')
+              ]);
+              if (isDisposed) return;
+              const geo = new STLLoader().parse(buffer);
+              const mat = new THREE.MeshStandardMaterial({ color: 0x99eeff, metalness: 0.85, roughness: 0.2 });
+              const group = new THREE.Group();
+              group.add(new THREE.Mesh(geo, mat));
+              processLoadedAsset(group, pendingUpload.name, false, 3.2, isWireframeRef.current, 'SIN COMPRESIÓN', buffer.byteLength);
+            }
+          } catch (err) {
+            console.error('[Iguana3D] Error rehidratando archivo OBJ/STL:', err);
             if (isDisposed) return;
-            const obj = new OBJLoader().parse(text);
-            processLoadedAsset(obj, pendingUpload.name, false, 3.2, isWireframeRef.current, 'SIN COMPRESIÓN', pendingUpload.size);
-          } else if (ext === 'stl') {
-            const [buffer, { STLLoader }] = await Promise.all([
-              pendingUpload.arrayBuffer(),
-              import('three/examples/jsm/loaders/STLLoader.js')
-            ]);
-            if (isDisposed) return;
-            const geo = new STLLoader().parse(buffer);
-            const mat = new THREE.MeshStandardMaterial({ color: 0x99eeff, metalness: 0.85, roughness: 0.2 });
-            const group = new THREE.Group();
-            group.add(new THREE.Mesh(geo, mat));
-            processLoadedAsset(group, pendingUpload.name, false, 3.2, isWireframeRef.current, 'SIN COMPRESIÓN', buffer.byteLength);
+            uploadedFileRef.current = null;
+            await loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+            if (!isDisposed) {
+              setUploadError(t.inspectionBay.uploadParseError);
+            }
           }
         });
       } else {
@@ -2940,12 +2959,78 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const handleLoadFile = useCallback(
     async (file: File) => {
       const seq = ++loadSeqRef.current;
-      uploadedFileRef.current = file;
+
+      // Snapshot del estado previo para garantizar rollback limpio si el archivo falla
+      const prevUploadedFile = uploadedFileRef.current;
+      const prevAssetBuffer = latestAssetBufferRef.current;
+      const prevValidationState = validationStateRef.current;
+      const prevHadRequestedModel = hasRequestedModelRef.current;
+      const prevAutoRotate = autoRotateRef.current;
+
+      const restorePreviousModel = async (message: string) => {
+        if (seq !== loadSeqRef.current) return;
+        uploadedFileRef.current = prevUploadedFile;
+        latestAssetBufferRef.current = prevAssetBuffer;
+        validationSeqRef.current += 1;
+        setValidationState(prevValidationState);
+        setHasRequestedModel(prevHadRequestedModel);
+        hasRequestedModelRef.current = prevHadRequestedModel;
+        setAutoRotate(prevAutoRotate);
+        autoRotateRef.current = prevAutoRotate;
+        setIsLoadingModel(false);
+
+        if (prevHadRequestedModel && !sceneRefs.current.currentMeshGroup) {
+          if (prevUploadedFile && (prevAssetBuffer?.kind === 'glb' || prevAssetBuffer?.kind === 'gltf-embedded') && prevAssetBuffer.buffer) {
+            try {
+              const gltfLoader = new GLTFLoader();
+              gltfLoader.setDRACOLoader(getSharedDracoLoader());
+              gltfLoader.setCrossOrigin('anonymous');
+              const prevGltf = await new Promise<{ scene: THREE.Group; parser?: { json?: { extensionsUsed?: string[] } } }>(
+                (resolve, reject) => {
+                  try {
+                    gltfLoader.parse(prevAssetBuffer.buffer as ArrayBuffer, '', resolve as (g: unknown) => void, reject);
+                  } catch (syncErr) {
+                    reject(syncErr);
+                  }
+                }
+              );
+              if (seq === loadSeqRef.current) {
+                const hasDraco = Boolean(prevGltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression'));
+                processLoadedAsset(prevGltf.scene, prevUploadedFile.name, hasDraco, 3.2, isWireframeRef.current, undefined, prevAssetBuffer.buffer.byteLength);
+              } else {
+                disposeObject3D(prevGltf.scene);
+              }
+            } catch {
+              await loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+            }
+          } else {
+            await loadBlenderGlbModel(activeModelIdRef.current, isWireframeRef.current);
+          }
+        }
+
+        if (seq === loadSeqRef.current) {
+          setUploadError(message);
+        }
+      };
+
+      const hasRenderableGeometry = (root: THREE.Object3D): boolean => {
+        let valid = false;
+        root.traverse((child) => {
+          if (valid) return;
+          if ((child as THREE.Mesh).isMesh) {
+            const geom = (child as THREE.Mesh).geometry;
+            const pos = geom?.attributes?.position;
+            if (pos && pos.count > 0) {
+              valid = true;
+            }
+          }
+        });
+        return valid;
+      };
+
       pendingPointRef.current = null;
       setPendingMeasurePoint(null);
       setPendingHeavyConfirm(null);
-      setHasRequestedModel(true);
-      hasRequestedModelRef.current = true;
       setIsLoadingModel(true);
       setUploadError(null);
       setProceduralFallbackNotice(null);
@@ -2968,6 +3053,35 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             kind = hasExternalGltfResources(text) ? 'gltf-external' : 'gltf-embedded';
           }
 
+          const dracoLoader = getSharedDracoLoader();
+          const gltfLoader = new GLTFLoader();
+          gltfLoader.setDRACOLoader(dracoLoader);
+          gltfLoader.setCrossOrigin('anonymous');
+
+          const gltf = await new Promise<{
+            scene: THREE.Group;
+            parser?: { json?: { extensionsUsed?: string[] } };
+          }>((resolve, reject) => {
+            try {
+              gltfLoader.parse(buffer, '', resolve as (result: unknown) => void, reject);
+            } catch (syncErr) {
+              reject(syncErr);
+            }
+          });
+
+          if (seq !== loadSeqRef.current) {
+            disposeObject3D(gltf.scene);
+            return;
+          }
+
+          if (!hasRenderableGeometry(gltf.scene)) {
+            disposeObject3D(gltf.scene);
+            throw new Error(t.inspectionBay.uploadParseError);
+          }
+
+          uploadedFileRef.current = file;
+          setHasRequestedModel(true);
+          hasRequestedModelRef.current = true;
           latestAssetBufferRef.current = {
             buffer,
             fileName: file.name,
@@ -2992,42 +3106,35 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             });
           }
 
-          // Reutilizar instancia única de DRACOLoader (Mandato SGX)
-          const dracoLoader = getSharedDracoLoader();
-
-          const gltfLoader = new GLTFLoader();
-          gltfLoader.setDRACOLoader(dracoLoader);
-          gltfLoader.setCrossOrigin('anonymous');
-
-          gltfLoader.parse(
-            buffer,
-            '',
-            (gltf) => {
-              if (seq !== loadSeqRef.current) {
-                disposeObject3D(gltf.scene);
-                return;
-              }
-              const hasDraco = Boolean(
-                gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
-              );
-              processLoadedAsset(
-                gltf.scene,
-                file.name,
-                hasDraco,
-                3.2,
-                false,
-                undefined,
-                uploadedBytes
-              );
-            },
-            (err) => {
-              if (seq !== loadSeqRef.current) return;
-              console.error('Error parseando GLTF/DRACO:', err);
-              setUploadError(t.inspectionBay.uploadParseError);
-              setIsLoadingModel(false);
-            }
+          const hasDraco = Boolean(
+            gltf.parser?.json?.extensionsUsed?.includes('KHR_draco_mesh_compression')
+          );
+          processLoadedAsset(
+            gltf.scene,
+            file.name,
+            hasDraco,
+            3.2,
+            false,
+            undefined,
+            uploadedBytes
           );
         } else if (ext === 'obj') {
+          const [text, { OBJLoader }] = await Promise.all([
+            file.text(),
+            import('three/examples/jsm/loaders/OBJLoader.js')
+          ]);
+          if (seq !== loadSeqRef.current) return;
+
+          const objLoader = new OBJLoader();
+          const obj = objLoader.parse(text);
+          if (!hasRenderableGeometry(obj)) {
+            disposeObject3D(obj);
+            throw new Error(t.inspectionBay.uploadParseError);
+          }
+
+          uploadedFileRef.current = file;
+          setHasRequestedModel(true);
+          hasRequestedModelRef.current = true;
           latestAssetBufferRef.current = {
             buffer: null,
             fileName: file.name,
@@ -3039,15 +3146,25 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             report: null,
             errorMessage: null
           });
-          const [text, { OBJLoader }] = await Promise.all([
-            file.text(),
-            import('three/examples/jsm/loaders/OBJLoader.js')
-          ]);
-          if (seq !== loadSeqRef.current) return;
-          const objLoader = new OBJLoader();
-          const obj = objLoader.parse(text);
+
           processLoadedAsset(obj, file.name, false, 3.2, false, 'SIN COMPRESIÓN', file.size);
         } else if (ext === 'stl') {
+          const [buffer, { STLLoader }] = await Promise.all([
+            file.arrayBuffer(),
+            import('three/examples/jsm/loaders/STLLoader.js')
+          ]);
+          if (seq !== loadSeqRef.current) return;
+
+          const stlLoader = new STLLoader();
+          const geo = stlLoader.parse(buffer);
+          if (!geo.attributes?.position || geo.attributes.position.count === 0) {
+            geo.dispose();
+            throw new Error(t.inspectionBay.uploadParseError);
+          }
+
+          uploadedFileRef.current = file;
+          setHasRequestedModel(true);
+          hasRequestedModelRef.current = true;
           latestAssetBufferRef.current = {
             buffer: null,
             fileName: file.name,
@@ -3059,13 +3176,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             report: null,
             errorMessage: null
           });
-          const [buffer, { STLLoader }] = await Promise.all([
-            file.arrayBuffer(),
-            import('three/examples/jsm/loaders/STLLoader.js')
-          ]);
-          if (seq !== loadSeqRef.current) return;
-          const stlLoader = new STLLoader();
-          const geo = stlLoader.parse(buffer);
+
           const mat = new THREE.MeshStandardMaterial({
             color: 0x99eeff,
             metalness: 0.85,
@@ -3076,18 +3187,23 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           group.add(mesh);
           processLoadedAsset(group, file.name, false, 3.2, false, 'SIN COMPRESIÓN', buffer.byteLength);
         } else {
-          setUploadError(`${t.inspectionBay.uploadUnsupportedError} (${ext ? `.${ext}` : 'unknown'})`);
-          setIsLoadingModel(false);
+          await restorePreviousModel(
+            `${t.inspectionBay.uploadUnsupportedError} (${ext ? `.${ext}` : 'unknown'})`
+          );
         }
       } catch (err: unknown) {
         if (seq !== loadSeqRef.current) return;
-        console.error(err);
-        const message = err instanceof Error ? err.message : t.inspectionBay.uploadGenericError;
-        setUploadError(message);
-        setIsLoadingModel(false);
+        console.error('[Iguana3D] Error cargando archivo subido:', err);
+        const fallbackMsg =
+          ext === 'glb' || ext === 'gltf'
+            ? t.inspectionBay.uploadParseError
+            : t.inspectionBay.uploadGenericError;
+        const message =
+          err instanceof Error && err.message.trim().length > 0 ? err.message : fallbackMsg;
+        await restorePreviousModel(message);
       }
     },
-    [processLoadedAsset, runGltfValidation, getSharedDracoLoader, t]
+    [processLoadedAsset, runGltfValidation, getSharedDracoLoader, loadBlenderGlbModel, t]
   );
 
   const gltfErrorsMetric =

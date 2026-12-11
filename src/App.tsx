@@ -18,8 +18,11 @@ import { QualityProvider, useQuality } from './context/QualityContext';
 import { IguanaGlassHUD } from './components/IguanaGlassHUD';
 import { IguanaGatekeeper } from './components/IguanaGatekeeper';
 import { PortfolioRoadmapDrawer } from './components/PortfolioRoadmapDrawer';
+import { AppErrorBoundary, getAppErrorBoundaryTexts } from './components/AppErrorBoundary';
 import { IS_DEBUG_MODE, pushVoidDebugSnapshot } from './debug/debugTelemetry';
 import type { BuiltinModelId } from './models/registry';
+
+let hasEnteredStudioInSession = false;
 
 const IguanaVoidCanvas = React.lazy(() => import('./components/IguanaVoidCanvas'));
 const IguanaPortfolioMatrix = React.lazy(() => import('./components/IguanaPortfolioMatrix'));
@@ -47,16 +50,16 @@ function AppContent() {
   } = useInspectionData();
 
   const [showGatekeeper, setShowGatekeeper] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return !new URLSearchParams(window.location.search).has('brief');
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('brief')) {
+      return false;
     }
-    return true;
+    return !hasEnteredStudioInSession;
   });
   const [hasEnteredPortfolio, setHasEnteredPortfolio] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      return new URLSearchParams(window.location.search).has('brief');
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('brief')) {
+      return true;
     }
-    return false;
+    return hasEnteredStudioInSession;
   });
   const [isTheaterMode, setIsTheaterMode] = useState<boolean>(false);
   const [isViewerExpanded, setIsViewerExpanded] = useState<boolean>(false);
@@ -221,6 +224,7 @@ function AppContent() {
       {showGatekeeper && (
         <IguanaGatekeeper
           onEnter={() => {
+            hasEnteredStudioInSession = true;
             setHasEnteredPortfolio(true);
             setShowGatekeeper(false);
           }}
@@ -239,14 +243,25 @@ function AppContent() {
   );
 }
 
-export default function App() {
+function AppBoundaryShell() {
+  const { language } = useLanguage();
+  const texts = getAppErrorBoundaryTexts(language);
+
   return (
-    <LanguageProvider>
+    <AppErrorBoundary texts={texts}>
       <QualityProvider>
         <InspectionDataProvider>
           <AppContent />
         </InspectionDataProvider>
       </QualityProvider>
+    </AppErrorBoundary>
+  );
+}
+
+export default function App() {
+  return (
+    <LanguageProvider>
+      <AppBoundaryShell />
     </LanguageProvider>
   );
 }

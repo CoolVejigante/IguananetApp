@@ -24,7 +24,7 @@ export default defineConfig({
         name: 'IguanaNet · Luis Casanova 3D',
         short_name: 'IguanaNet',
         description:
-          'Portafolio interactivo 3D WebGL de Luis Casanova con visor de inspección PBR, vista explosionada y compresión DRACO.',
+          'Estación WebGL de inspección, auditoría topológica y validación PBR multi-pipeline: telemetría en vivo, vista explosionada, medición métrica e informe técnico exportable.',
         theme_color: '#091218',
         background_color: '#091218',
         display: 'standalone',

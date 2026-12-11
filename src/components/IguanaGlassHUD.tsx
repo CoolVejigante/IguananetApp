@@ -467,7 +467,7 @@ export const IguanaGlassHUD: React.FC<IguanaGlassHUDProps> = ({
               setIsMobileMenuOpen((prev) => !prev);
             }}
             aria-expanded={isMobileMenuOpen}
-            aria-label={language === 'es' ? 'Menú de portafolio y calidad' : 'Portfolio & quality menu'}
+            aria-label={language === 'es' ? 'Menú de estación 3D y calidad' : '3D station & quality menu'}
             className={`viewer-focus-ring ${isShortLandscape ? 'flex' : 'lg:hidden flex'} min-h-[40px] min-w-[40px] px-2 border rounded items-center justify-center gap-1 transition-colors duration-150 shrink-0 cursor-pointer ${
               isMobileMenuOpen
                 ? 'bg-[#F57E00] text-black border-[#F57E00]'
