@@ -64,6 +64,7 @@ import {
   MoreToolsDrawer,
   TelemetryDrawer
 } from './InspectionBayOverlays';
+import { ViewerToolbar } from './ViewerToolbar';
 import {
   useInspectionData,
   MeasurementRecord,
@@ -2518,6 +2519,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       if (e.key !== 'Escape') return;
       const targetTag = (e.target as HTMLElement | null)?.tagName;
       if (targetTag && ['INPUT', 'TEXTAREA', 'SELECT'].includes(targetTag)) return;
+      if (document.querySelector('[data-viewer-toolbar-menu-open="true"]')) return;
 
       if (isExpandedQualityOpen) {
         e.stopPropagation();
@@ -4351,34 +4353,247 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 </div>
               )}
 
-              {/* Mobile Quick-Jump Pill when a 3D Part is Tapped in Viewport */}
-              {!isExpanded && selectedPartId && mobileStudioTab === 'viewer' && onMobileStudioTabChange && (
-                <div
-                  data-canvas-ui="true"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  className={`${isShortLandscape ? 'top-1.5 left-1.5' : 'lg:hidden top-3 left-3'} absolute z-20 pointer-events-auto`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playClickSound();
-                      setInspectorTab('learn');
-                      onMobileStudioTabChange('inspector');
-                    }}
-                    className={`viewer-focus-ring ${
-                      isShortLandscape
-                        ? 'min-h-[30px] px-2.5 py-1 text-[10px]'
-                        : 'min-h-[40px] px-3 py-1.5 text-[11px]'
-                    } rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/80 text-white font-mono-telemetry font-bold flex items-center gap-1.5 shadow-lg cursor-pointer`}
+              {/* Desktop Floating Bottom Contextual Strip for Exploded View & Measure Actions */}
+              {!isExpanded &&
+                !isStudioChromeHidden &&
+                (isExplodedView || Boolean(pendingMeasurePoint) || visibleMeasurements.length > 0) && (
+                  <div
+                    data-canvas-ui="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="studio-full-dock absolute bottom-3 left-3 z-20 max-w-[calc(100%-17.5rem)] items-center gap-2 flex-wrap pointer-events-auto"
                   >
-                    <span className="w-2 h-2 rounded-full bg-[#F57E00] shrink-0" />
-                    <span className="max-w-[170px] truncate">
-                      {inspectedParts.find((p) => p.id === selectedPartId)?.title}
-                    </span>
-                    <ChevronRight className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
-                  </button>
-                </div>
-              )}
+                    {isExplodedView && (
+                      <div className="min-h-[40px] flex items-center gap-2 bg-[#0e1b24]/92 backdrop-blur-md px-2.5 py-1 rounded-lg border border-[#F57E00]/55 shadow-xl flex-wrap">
+                        <span className="font-mono-telemetry text-[11px] text-[#F57E00] font-bold min-w-[34px] tabular-nums">
+                          {Math.round(explodeFactor * 100)}%
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.01"
+                          value={explodeFactor}
+                          aria-label={t.inspectionBay.explosionDistance}
+                          onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
+                          className="viewer-focus-ring w-20 sm:w-28 touch-none accent-[#F57E00] cursor-pointer"
+                          title={
+                            language === 'es'
+                              ? 'Ajustar distancia de despiece'
+                              : 'Adjust explosion distance'
+                          }
+                        />
+
+                        <button
+                          type="button"
+                          onClick={handleToggleAutoExplode}
+                          aria-pressed={autoExplode}
+                          aria-label={
+                            language === 'es'
+                              ? 'Ciclo automático de ensamblaje'
+                              : 'Auto assembly cycle'
+                          }
+                          className={`viewer-focus-ring min-h-[32px] px-2 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
+                            autoExplode
+                              ? 'bg-[#F57E00] text-black font-bold border-[#F57E00]'
+                              : 'bg-[#244156] text-slate-300 border-[#99EEFF]/25 hover:border-[#99EEFF]'
+                          }`}
+                          title={
+                            language === 'es'
+                              ? 'Ciclo continuo de ensamblaje'
+                              : 'Auto cycle assembly'
+                          }
+                        >
+                          {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                          <span>AUTO</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowGuideLines(!showGuideLines)}
+                          aria-pressed={showGuideLines}
+                          aria-label={
+                            language === 'es'
+                              ? 'Líneas vectoriales de anclaje CAD'
+                              : 'CAD anchor guide lines'
+                          }
+                          className={`viewer-focus-ring min-h-[32px] px-2 py-1 rounded text-[10px] font-mono-telemetry border transition-all duration-150 cursor-pointer ${
+                            showGuideLines
+                              ? 'bg-[#F57E00] text-black font-bold border-[#F57E00]'
+                              : 'bg-[#244156]/60 text-slate-300 border-[#99EEFF]/20 hover:border-[#99EEFF]'
+                          }`}
+                          title={
+                            language === 'es'
+                              ? 'Líneas vectoriales de anclaje CAD'
+                              : 'CAD guide lines'
+                          }
+                        >
+                          CAD
+                        </button>
+
+                        {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (activeModelId === 'FUSION_CORE') {
+                                handleToggleApartmentDecomposed(!isDecomposedStructure);
+                              } else {
+                                handleTogglePhoneDecomposed(!isDecomposedStructure);
+                              }
+                            }}
+                            aria-pressed={isDecomposedStructure}
+                            aria-label={
+                              language === 'es'
+                                ? 'Alternar entre GLB original y despiece multicapa'
+                                : 'Toggle original GLB and multi-layer structure'
+                            }
+                            className={`viewer-focus-ring min-h-[32px] px-2 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
+                              isDecomposedStructure
+                                ? 'bg-[#F57E00] text-black font-bold border-[#F57E00]'
+                                : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF]'
+                            }`}
+                            title={
+                              language === 'es'
+                                ? 'Alternar entre GLB original y despiece multicapa'
+                                : 'Toggle multi-layer decomposed structure'
+                            }
+                          >
+                            <Boxes className="w-3 h-3" />
+                            <span>
+                              {isDecomposedStructure
+                                ? language === 'es'
+                                  ? 'MODO CAPAS'
+                                  : 'LAYERS MODE'
+                                : language === 'es'
+                                  ? 'GLB ORIGINAL'
+                                  : 'ORIGINAL GLB'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {pendingMeasurePoint && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          pendingPointRef.current = null;
+                          setPendingMeasurePoint(null);
+                        }}
+                        aria-label={
+                          language === 'es'
+                            ? 'Cancelar primer punto de medición (Esc)'
+                            : 'Cancel first measurement point (Esc)'
+                        }
+                        title={
+                          language === 'es'
+                            ? 'Cancelar punto P1 [ESC]'
+                            : 'Cancel point P1 [ESC]'
+                        }
+                        className="viewer-focus-ring min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0e1b24]/92 backdrop-blur-md hover:bg-amber-950/90 text-amber-200 border border-[#F57E00]/70 flex items-center gap-1.5 font-mono-telemetry text-[11px] font-bold shadow-xl transition-colors duration-150 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5 text-[#F57E00]" />
+                        <span>{language === 'es' ? 'CANCELAR P1 [ESC]' : 'CANCEL P1 [ESC]'}</span>
+                      </button>
+                    )}
+
+                    {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          pendingPointRef.current = null;
+                          setPendingMeasurePoint(null);
+                          clearMeasurements(activeModelKey);
+                        }}
+                        aria-label={
+                          language === 'es'
+                            ? 'Borrar todas las mediciones del modelo actual'
+                            : 'Clear all measurements for current model'
+                        }
+                        title={
+                          language === 'es'
+                            ? 'Borrar todas las mediciones del modelo actual'
+                            : 'Clear all measurements for current model'
+                        }
+                        className="viewer-focus-ring min-h-[40px] px-3 py-1.5 rounded-lg bg-[#0e1b24]/92 backdrop-blur-md hover:bg-red-950/90 text-red-200 border border-red-400/55 flex items-center gap-1.5 font-mono-telemetry text-[11px] font-bold shadow-xl transition-colors duration-150 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                        <span>
+                          {t.inspectionBay.measureClear}
+                          {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+              {/* Top-Left Viewport Stack: Floating Upload Pill + Mobile Selected-Part Pill Below */}
+              {!isExpanded &&
+                ((!isStudioChromeHidden && !isTheaterMode) ||
+                  (selectedPartId && mobileStudioTab === 'viewer' && onMobileStudioTabChange)) && (
+                  <div
+                    data-canvas-ui="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className={`absolute ${isShortLandscape ? 'top-1.5 left-1.5 gap-1.5' : 'top-3 left-3 gap-2'} z-20 flex flex-col items-start pointer-events-auto`}
+                  >
+                    {!isStudioChromeHidden && !isTheaterMode && (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        aria-label={
+                          language === 'es'
+                            ? 'Subir modelo 3D (.GLB / .OBJ)'
+                            : 'Upload 3D model (.GLB / .OBJ)'
+                        }
+                        title={
+                          language === 'es'
+                            ? 'Subir modelo 3D (.GLB / .OBJ)'
+                            : 'Upload 3D model (.GLB / .OBJ)'
+                        }
+                        className={`viewer-focus-ring ${
+                          isShortLandscape
+                            ? 'min-h-[34px] min-w-[34px] px-2 py-1 text-[10px]'
+                            : 'min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px]'
+                        } rounded-lg border font-mono-telemetry font-bold flex items-center justify-center gap-1.5 shadow-xl backdrop-blur-md transition-colors duration-150 cursor-pointer bg-[#0e1b24]/92 text-[#99EEFF] border-[#99EEFF]/45 hover:bg-[#162937] hover:border-[#99EEFF]`}
+                      >
+                        <Upload
+                          className={`${isShortLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-[#F57E00] shrink-0`}
+                          aria-hidden="true"
+                        />
+                        {!isShortLandscape && (
+                          <span className="hidden sm:inline whitespace-nowrap">
+                            {language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}
+                          </span>
+                        )}
+                      </button>
+                    )}
+
+                    {/* Mobile Quick-Jump Pill when a 3D Part is Tapped in Viewport */}
+                    {selectedPartId && mobileStudioTab === 'viewer' && onMobileStudioTabChange && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClickSound();
+                          setInspectorTab('learn');
+                          onMobileStudioTabChange('inspector');
+                        }}
+                        aria-label={
+                          language === 'es'
+                            ? `Inspeccionar pieza ${inspectedParts.find((p) => p.id === selectedPartId)?.title ?? ''}`
+                            : `Inspect part ${inspectedParts.find((p) => p.id === selectedPartId)?.title ?? ''}`
+                        }
+                        className={`${isShortLandscape ? 'min-h-[30px] px-2.5 py-1 text-[10px]' : 'lg:hidden min-h-[40px] px-3 py-1.5 text-[11px]'} viewer-focus-ring rounded-full bg-[#0e1b24]/92 backdrop-blur-md border border-[#F57E00]/80 text-white font-mono-telemetry font-bold flex items-center gap-1.5 shadow-lg cursor-pointer`}
+                      >
+                        <span className="w-2 h-2 rounded-full bg-[#F57E00] shrink-0" />
+                        <span className="max-w-[170px] truncate">
+                          {inspectedParts.find((p) => p.id === selectedPartId)?.title}
+                        </span>
+                        <ChevronRight className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" />
+                      </button>
+                    )}
+                  </div>
+                )}
 
               {/* YouTube-Style Auto-Hide Expanded HUD (Top Strip + Compact Bottom Toolbar) */}
               {isExpanded && (
@@ -4983,287 +5198,44 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               </div>
             )}
 
-            {/* Tall >= 640px Bottom Inspection Bay Tactical Dock (NORMAL & TEATRO only) */}
+            {/* Compact Single-Row Desktop Bottom Toolbar (NORMAL & TEATRO only) */}
             {!isExpanded && !isStudioChromeHidden && (
-              <div className="studio-full-dock z-20 bg-[#0e1b24]/95 border-t border-[#99EEFF]/25 px-4 sm:px-6 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handleToggleWireframe}
-                    aria-pressed={isWireframe}
-                    className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 cursor-pointer ${
-                      isWireframe
-                        ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
-                        : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-                    }`}
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>WIREFRAME [{isWireframe ? 'ON' : 'OFF'}]</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playClickSound();
-                      const next = !autoRotate;
-                      setAutoRotate(next);
-                      autoRotateRef.current = next;
-                    }}
-                    aria-pressed={autoRotate}
-                    className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 cursor-pointer ${
-                      autoRotate
-                        ? 'bg-[#99EEFF] text-black border-[#99EEFF] shadow-[0_0_12px_rgba(153,238,255,0.5)]'
-                        : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF] hover:text-white'
-                    }`}
-                    title={
-                      language === 'es'
-                        ? 'Activar o pausar animación de rotación en 360 grados'
-                        : 'Toggle 360° turntable asset rotation animation'
-                    }
-                  >
-                    <RotateCw
-                      className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin motion-reduce:animate-none' : ''}`}
-                      style={autoRotate ? { animationDuration: '4s' } : undefined}
-                    />
-                    <span>
-                      {language === 'es' ? 'ROTACIÓN 360°' : '360° ROTATION'} [
-                      {autoRotate ? 'ON' : 'OFF'}]
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleResetCamera}
-                    className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-[#244156] hover:bg-[#2e526d] text-slate-200 border border-[#99EEFF]/30 flex items-center gap-1.5 font-mono-telemetry transition-colors duration-150 cursor-pointer"
-                    title={language === 'es' ? 'Centrar perspectiva' : 'Reset perspective'}
-                  >
-                    <RefreshCw className="w-3.5 h-3.5 text-[#99EEFF]" />
-                    <span>{language === 'es' ? 'CENTRAR' : 'RESET'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playClickSound();
-                      const next = !isMeasureMode;
-                      isMeasureModeRef.current = next;
-                      setIsMeasureMode(next);
-                      if (!next) {
-                        pendingPointRef.current = null;
-                        setPendingMeasurePoint(null);
-                      }
-                    }}
-                    aria-pressed={isMeasureMode}
-                    className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 cursor-pointer ${
-                      isMeasureMode
-                        ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.5)]'
-                        : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-                    }`}
-                    title={
-                      language === 'es'
-                        ? 'Medir distancias reales sobre el modelo 3D (Esc cancela)'
-                        : 'Measure real distances on the 3D model (Esc cancels)'
-                    }
-                  >
-                    <Ruler className="w-3.5 h-3.5" />
-                    <span>
-                      {t.inspectionBay.measureTool} [{isMeasureMode ? 'ON' : 'OFF'}]
-                    </span>
-                  </button>
-
-                  {pendingMeasurePoint && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClickSound();
-                        pendingPointRef.current = null;
-                        setPendingMeasurePoint(null);
-                      }}
-                      className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-amber-950/80 hover:bg-amber-900/80 text-amber-200 border border-[#F57E00]/60 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors duration-150 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5 text-[#F57E00]" />
-                      <span>{language === 'es' ? 'CANCELAR P1 [ESC]' : 'CANCEL P1 [ESC]'}</span>
-                    </button>
-                  )}
-
-                  {(visibleMeasurements.length > 0 || pendingMeasurePoint) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClickSound();
-                        pendingPointRef.current = null;
-                        setPendingMeasurePoint(null);
-                        clearMeasurements(activeModelKey);
-                      }}
-                      className="viewer-focus-ring min-h-[44px] px-3 py-2 rounded bg-red-950/70 hover:bg-red-900/80 text-red-200 border border-red-400/50 flex items-center gap-1.5 font-mono-telemetry font-bold transition-colors duration-150 cursor-pointer"
-                      title={
-                        language === 'es'
-                          ? 'Borrar todas las mediciones del modelo actual'
-                          : 'Clear all measurements for current model'
-                      }
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-red-400" />
-                      <span>
-                        {t.inspectionBay.measureClear}
-                        {visibleMeasurements.length > 0 ? ` [${visibleMeasurements.length}]` : ''}
-                      </span>
-                    </button>
-                  )}
-
-                  <div className="min-h-[44px] flex items-center gap-2 text-slate-300 font-mono-telemetry text-[11px] bg-[#244156]/60 px-2.5 py-1.5 rounded border border-[#99EEFF]/20">
-                    <Sun className="w-3.5 h-3.5 text-[#F57E00]" />
-                    <span>EXP:</span>
-                    <input
-                      type="range"
-                      min="0.6"
-                      max="2.2"
-                      step="0.1"
-                      value={exposure}
-                      aria-label={t.inspectionBay.exposure}
-                      onChange={(e) => {
-                        const val = parseFloat(e.target.value);
-                        setExposure(val);
-                        if (sceneRefs.current.renderer) {
-                          sceneRefs.current.renderer.toneMappingExposure = val;
-                        }
-                      }}
-                      className="viewer-focus-ring w-16 touch-none accent-[#F57E00]"
-                    />
-                  </div>
-
-                  <span
-                    className="inline-flex"
-                    title={
-                      activeExplodedCount < 2
-                        ? language === 'es'
-                          ? 'Modelo de una sola malla; sin piezas separables'
-                          : 'Single-mesh model; no separable parts'
-                        : language === 'es'
-                          ? 'Alternar vista explosionada de componentes'
-                          : 'Toggle exploded view'
-                    }
-                  >
-                    <button
-                      type="button"
-                      onClick={handleToggleExplodedView}
-                      disabled={activeExplodedCount < 2}
-                      aria-pressed={isExplodedView}
-                      className={`viewer-focus-ring min-h-[44px] px-3 py-2 rounded flex items-center gap-1.5 font-mono-telemetry font-bold border transition-all duration-150 ${
-                        activeExplodedCount < 2
-                          ? 'bg-[#244156]/40 text-slate-500 border-slate-600/40 cursor-not-allowed opacity-60'
-                          : isExplodedView
-                            ? 'bg-[#F57E00] text-black border-[#F57E00] shadow-[0_0_15px_rgba(245,126,0,0.6)] cursor-pointer'
-                            : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30 hover:border-[#99EEFF] cursor-pointer'
-                      }`}
-                    >
-                      <Split className="w-3.5 h-3.5" />
-                      <span>
-                        {language === 'es' ? 'VISTA EXPLOSIONADA' : 'EXPLODED VIEW'}
-                        {activeExplodedCount > 0 ? ` [${activeExplodedCount}]` : ''}
-                      </span>
-                    </button>
-                  </span>
-
-                  {isExplodedView && (
-                    <div className="min-h-[44px] flex items-center gap-2 bg-[#162937]/95 px-3 py-1.5 rounded border border-[#F57E00]/40 flex-wrap">
-                      <span className="font-mono-telemetry text-[11px] text-[#F57E00] font-bold min-w-[34px]">
-                        {Math.round(explodeFactor * 100)}%
-                      </span>
-                      <input
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.01"
-                        value={explodeFactor}
-                        aria-label={t.inspectionBay.explosionDistance}
-                        onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
-                        className="viewer-focus-ring w-20 sm:w-28 touch-none accent-[#F57E00] cursor-pointer"
-                        title={
-                          language === 'es'
-                            ? 'Ajustar distancia de despiece'
-                            : 'Adjust explosion distance'
-                        }
-                      />
-
-                      <button
-                        type="button"
-                        onClick={handleToggleAutoExplode}
-                        className={`viewer-focus-ring min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
-                          autoExplode
-                            ? 'bg-[#99EEFF] text-black font-bold border-[#99EEFF]'
-                            : 'bg-[#244156] text-slate-300 border-[#99EEFF]/20 hover:border-[#99EEFF]'
-                        }`}
-                        title={
-                          language === 'es' ? 'Ciclo continuo de ensamblaje' : 'Auto cycle assembly'
-                        }
-                      >
-                        {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                        <span>AUTO</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowGuideLines(!showGuideLines)}
-                        className={`viewer-focus-ring min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border transition-all duration-150 cursor-pointer ${
-                          showGuideLines
-                            ? 'bg-[#244156] text-[#99EEFF] font-bold border-[#99EEFF]/50'
-                            : 'bg-[#244156]/50 text-slate-400 border-transparent'
-                        }`}
-                        title={
-                          language === 'es' ? 'Líneas vectoriales de anclaje CAD' : 'CAD guide lines'
-                        }
-                      >
-                        CAD
-                      </button>
-
-                      {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (activeModelId === 'FUSION_CORE') {
-                              handleToggleApartmentDecomposed(!isDecomposedStructure);
-                            } else {
-                              handleTogglePhoneDecomposed(!isDecomposedStructure);
-                            }
-                          }}
-                          className={`viewer-focus-ring min-h-[36px] px-2.5 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
-                            isDecomposedStructure
-                              ? 'bg-gradient-to-r from-[#F57E00] to-[#e66c00] text-black font-bold border-[#F57E00]'
-                              : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-                          }`}
-                          title={
-                            language === 'es'
-                              ? 'Alternar entre GLB original y despiece multicapa'
-                              : 'Toggle multi-layer decomposed structure'
-                          }
-                        >
-                          <Boxes className="w-3 h-3" />
-                          <span>
-                            {isDecomposedStructure
-                              ? language === 'es'
-                                ? 'MODO CAPAS'
-                                : 'LAYERS MODE'
-                              : language === 'es'
-                                ? 'GLB ORIGINAL'
-                                : 'ORIGINAL GLB'}
-                          </span>
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="viewer-focus-ring min-h-[44px] flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-[#244156] to-[#1b3447] hover:from-[#1b3447] hover:to-[#2e5675] text-[#99EEFF] border border-[#99EEFF]/50 rounded cursor-pointer transition-all duration-150 font-mono-telemetry font-bold"
-                  >
-                    <Upload className="w-3.5 h-3.5 text-[#F57E00]" />
-                    <span>{language === 'es' ? 'SUBIR .GLB / .OBJ' : 'UPLOAD .GLB / .OBJ'}</span>
-                  </button>
-                </div>
-              </div>
+              <ViewerToolbar
+                language={language}
+                isWireframe={isWireframe}
+                onToggleWireframe={handleToggleWireframe}
+                autoRotate={autoRotate}
+                onToggleAutoRotate={() => {
+                  soundEngine.playClickSound();
+                  const next = !autoRotate;
+                  setAutoRotate(next);
+                  autoRotateRef.current = next;
+                }}
+                onResetCamera={handleResetCamera}
+                isMeasureMode={isMeasureMode}
+                measureLabel={t.inspectionBay.measureTool}
+                onToggleMeasure={() => {
+                  soundEngine.playClickSound();
+                  const next = !isMeasureMode;
+                  isMeasureModeRef.current = next;
+                  setIsMeasureMode(next);
+                  if (!next) {
+                    pendingPointRef.current = null;
+                    setPendingMeasurePoint(null);
+                  }
+                }}
+                isExplodedView={isExplodedView}
+                activeExplodedCount={activeExplodedCount}
+                onToggleExplodedView={handleToggleExplodedView}
+                exposure={exposure}
+                exposureLabel={t.inspectionBay.exposure}
+                onChangeExposure={(val) => {
+                  setExposure(val);
+                  if (sceneRefs.current.renderer) {
+                    sceneRefs.current.renderer.toneMappingExposure = val;
+                  }
+                }}
+              />
             )}
 
             {/* Unified Collapsible Telemetry Drawer (active in Expanded or Theater Mode) */}
