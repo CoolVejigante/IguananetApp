@@ -16,6 +16,13 @@ export interface MeasurementPoint3D {
   z: number;
 }
 
+export interface MeasurementAnchor {
+  meshPath: string;
+  localPointMesh: MeasurementPoint3D;
+  localNormalMesh: MeasurementPoint3D;
+  rootPointMeters: MeasurementPoint3D;
+}
+
 export interface MeasurementRecord {
   id: string;
   modelKey: string;
@@ -23,6 +30,8 @@ export interface MeasurementRecord {
   distanceMeters: number;
   sceneDistance: number;
   normalizationFactor: number;
+  a: MeasurementAnchor;
+  b: MeasurementAnchor;
   pointA: MeasurementPoint3D;
   pointB: MeasurementPoint3D;
   createdAt: string;
@@ -56,6 +65,7 @@ interface InspectionDataContextType {
   addMeasurement: (record: MeasurementRecord) => void;
   removeMeasurement: (id: string) => void;
   clearMeasurements: (modelKey?: string) => void;
+  rescaleMeasurementsForModel: (modelKey: string, nextUnitScale: number, ratio: number) => void;
   auditSnapshot: AuditSnapshot | null;
   setAuditSnapshot: (snapshot: AuditSnapshot | null) => void;
   isBriefModalOpen: boolean;
@@ -158,6 +168,50 @@ export const InspectionDataProvider: React.FC<{ children: ReactNode }> = ({ chil
     setMeasurements((prev) => prev.filter((item) => item.modelKey !== modelKey));
   }, []);
 
+  const rescaleMeasurementsForModel = useCallback(
+    (modelKey: string, nextUnitScale: number, ratio: number) => {
+      if (!Number.isFinite(ratio) || ratio <= 0) return;
+      setMeasurements((prev) =>
+        prev.map((item) => {
+          if (item.modelKey !== modelKey) return item;
+          return {
+            ...item,
+            distanceMeters: item.distanceMeters * ratio,
+            sceneDistance: item.sceneDistance * ratio,
+            normalizationFactor: nextUnitScale,
+            a: {
+              ...item.a,
+              rootPointMeters: {
+                x: item.a.rootPointMeters.x * ratio,
+                y: item.a.rootPointMeters.y * ratio,
+                z: item.a.rootPointMeters.z * ratio
+              }
+            },
+            b: {
+              ...item.b,
+              rootPointMeters: {
+                x: item.b.rootPointMeters.x * ratio,
+                y: item.b.rootPointMeters.y * ratio,
+                z: item.b.rootPointMeters.z * ratio
+              }
+            },
+            pointA: {
+              x: item.pointA.x * ratio,
+              y: item.pointA.y * ratio,
+              z: item.pointA.z * ratio
+            },
+            pointB: {
+              x: item.pointB.x * ratio,
+              y: item.pointB.y * ratio,
+              z: item.pointB.z * ratio
+            }
+          };
+        })
+      );
+    },
+    []
+  );
+
   return (
     <InspectionDataContext.Provider
       value={{
@@ -165,6 +219,7 @@ export const InspectionDataProvider: React.FC<{ children: ReactNode }> = ({ chil
         addMeasurement,
         removeMeasurement,
         clearMeasurements,
+        rescaleMeasurementsForModel,
         auditSnapshot,
         setAuditSnapshot,
         isBriefModalOpen,

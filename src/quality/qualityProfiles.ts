@@ -13,6 +13,9 @@ export interface QualityProfileConfig {
   antialias: boolean;
   powerPreference: WebGLPowerPreference;
   shadowsEnabled: boolean;
+  shadowMapSize: number;
+  maxAnisotropy: number;
+  useLowMaterialLod: boolean;
   enableVoidCanvas: boolean;
   voidMaxPixelRatio: number;
   voidParticlesCount: number;
@@ -27,6 +30,9 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfileConfig> = {
     antialias: true,
     powerPreference: 'high-performance',
     shadowsEnabled: true,
+    shadowMapSize: 2048,
+    maxAnisotropy: 8,
+    useLowMaterialLod: false,
     enableVoidCanvas: true,
     voidMaxPixelRatio: 1.5,
     voidParticlesCount: 240,
@@ -39,6 +45,9 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfileConfig> = {
     antialias: false,
     powerPreference: 'default',
     shadowsEnabled: false,
+    shadowMapSize: 1024,
+    maxAnisotropy: 4,
+    useLowMaterialLod: false,
     enableVoidCanvas: true,
     voidMaxPixelRatio: 1,
     voidParticlesCount: 60,
@@ -51,6 +60,9 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfileConfig> = {
     antialias: false,
     powerPreference: 'default',
     shadowsEnabled: false,
+    shadowMapSize: 512,
+    maxAnisotropy: 1,
+    useLowMaterialLod: true,
     enableVoidCanvas: false,
     voidMaxPixelRatio: 1,
     voidParticlesCount: 0,

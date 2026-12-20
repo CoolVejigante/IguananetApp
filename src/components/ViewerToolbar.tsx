@@ -6,15 +6,18 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowDownToLine,
   ChevronDown,
   ChevronUp,
   Eye,
   Layers,
   RefreshCw,
+  RotateCcw,
   RotateCw,
   Ruler,
   Split,
-  Sun
+  Sun,
+  User
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
 
@@ -37,10 +40,17 @@ export interface ViewerToolbarProps {
   exposure: number;
   exposureLabel: string;
   onChangeExposure: (val: number) => void;
+  modelUpAxis: 'Y' | 'Z';
+  modelYawDeg: number;
+  onToggleUpAxis: () => void;
+  onRotateYaw90: () => void;
+  onGroundModel: () => void;
+  showScaleReference: boolean;
+  onToggleScaleReference: () => void;
 }
 
-const VIEW_MENU_ESTIMATED_HEIGHT = 160;
-const VIEW_MENU_WIDTH = 212;
+const VIEW_MENU_ESTIMATED_HEIGHT = 384;
+const VIEW_MENU_WIDTH = 248;
 const LIGHT_MENU_ESTIMATED_HEIGHT = 96;
 const LIGHT_MENU_WIDTH = 232;
 const VIEW_MENU_ID = 'viewer-toolbar-view-menu';
@@ -68,7 +78,14 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
   onToggleExplodedView,
   exposure,
   exposureLabel,
-  onChangeExposure
+  onChangeExposure,
+  modelUpAxis,
+  modelYawDeg,
+  onToggleUpAxis,
+  onRotateYaw90,
+  onGroundModel,
+  showScaleReference,
+  onToggleScaleReference
 }) => {
   const [openMenu, setOpenMenu] = useState<OpenMenuId>(null);
   const [menuPosition, setMenuPosition] = useState<MenuPosition>({
@@ -84,7 +101,7 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
   const exposureSliderRef = useRef<HTMLInputElement | null>(null);
   const pendingFocusTargetRef = useRef<'first' | 'last' | 'slider' | null>(null);
 
-  const isViewIndicatorActive = isWireframe || autoRotate;
+  const isViewIndicatorActive = isWireframe || autoRotate || showScaleReference;
   const isExplodeDisabled = activeExplodedCount < 2;
 
   const computeMenuPosition = useCallback(
@@ -348,7 +365,7 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
             aria-label={language === 'es' ? 'Opciones de vista' : 'View options'}
             onKeyDown={handleViewMenuKeyDown}
             style={popoverStyle}
-            className="fixed z-50 w-[212px] p-1.5 rounded-lg bg-[#0e1b24]/98 backdrop-blur-md border border-[#99EEFF]/45 shadow-2xl flex flex-col gap-1"
+            className="fixed z-50 w-[228px] p-1.5 rounded-lg bg-[#0e1b24]/98 backdrop-blur-md border border-[#99EEFF]/45 shadow-2xl flex flex-col gap-1"
           >
             <button
               ref={(el) => {
@@ -443,6 +460,137 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
               <RefreshCw className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" aria-hidden="true" />
               <span>{language === 'es' ? 'CENTRAR' : 'RESET'}</span>
             </button>
+
+            <div className="my-0.5 pt-1 border-t border-[#99EEFF]/20 flex flex-col gap-1">
+              <span className="px-2 pt-0.5 text-[10px] font-mono-telemetry font-bold tracking-wider uppercase text-slate-400">
+                {language === 'es' ? 'ORIENTACIÓN' : 'ORIENTATION'}
+              </span>
+
+              <button
+                ref={(el) => {
+                  viewItemRefs.current[3] = el;
+                }}
+                type="button"
+                role="menuitem"
+                aria-label={
+                  language === 'es'
+                    ? `Cambiar eje vertical entre Y-up y Z-up (actual: ${modelUpAxis}-up)`
+                    : `Toggle vertical axis between Y-up and Z-up (current: ${modelUpAxis}-up)`
+                }
+                title={
+                  language === 'es'
+                    ? 'Alternar orientación vertical del modelo (Y-up / Z-up)'
+                    : 'Toggle model vertical axis (Y-up / Z-up)'
+                }
+                onClick={() => {
+                  onToggleUpAxis();
+                }}
+                className="viewer-focus-ring min-h-[38px] w-full px-3 py-1.5 rounded flex items-center justify-between gap-2 font-mono-telemetry text-xs font-bold border bg-[#162937] text-slate-200 border-transparent hover:bg-[#244156] hover:border-[#99EEFF]/40 hover:text-white transition-colors duration-150 cursor-pointer text-left"
+              >
+                <span>Y-up / Z-up</span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#F57E00] text-black">
+                  {modelUpAxis}-UP
+                </span>
+              </button>
+
+              <button
+                ref={(el) => {
+                  viewItemRefs.current[4] = el;
+                }}
+                type="button"
+                role="menuitem"
+                aria-label={
+                  language === 'es'
+                    ? `Girar modelo 90 grados (actual: ${modelYawDeg}°)`
+                    : `Rotate model 90 degrees (current: ${modelYawDeg}°)`
+                }
+                title={
+                  language === 'es'
+                    ? 'Girar el modelo 90° alrededor del eje vertical'
+                    : 'Rotate model 90° around the vertical axis'
+                }
+                onClick={() => {
+                  onRotateYaw90();
+                }}
+                className="viewer-focus-ring min-h-[38px] w-full px-3 py-1.5 rounded flex items-center justify-between gap-2 font-mono-telemetry text-xs font-bold border bg-[#162937] text-slate-200 border-transparent hover:bg-[#244156] hover:border-[#99EEFF]/40 hover:text-white transition-colors duration-150 cursor-pointer text-left"
+              >
+                <span className="flex items-center gap-2">
+                  <RotateCcw className="w-3.5 h-3.5 text-[#99EEFF] shrink-0" aria-hidden="true" />
+                  <span>{language === 'es' ? 'GIRAR 90°' : 'ROTATE 90°'}</span>
+                </span>
+                <span className="text-[10px] text-[#99EEFF] tabular-nums">{modelYawDeg}°</span>
+              </button>
+
+              <button
+                ref={(el) => {
+                  viewItemRefs.current[5] = el;
+                }}
+                type="button"
+                role="menuitem"
+                aria-label={
+                  language === 'es' ? 'Apoyar el modelo en el piso' : 'Ground model to floor'
+                }
+                title={
+                  language === 'es'
+                    ? 'Alinear la base del modelo con y = 0 sobre la grilla'
+                    : 'Align model base with y = 0 on the floor grid'
+                }
+                onClick={() => {
+                  onGroundModel();
+                  closeMenu('view');
+                }}
+                className="viewer-focus-ring min-h-[38px] w-full px-3 py-1.5 rounded flex items-center gap-2 font-mono-telemetry text-xs font-bold border bg-[#162937] text-slate-200 border-transparent hover:bg-[#244156] hover:border-[#F57E00]/60 hover:text-white transition-colors duration-150 cursor-pointer text-left"
+              >
+                <ArrowDownToLine className="w-3.5 h-3.5 text-[#F57E00] shrink-0" aria-hidden="true" />
+                <span>{language === 'es' ? 'APOYAR EN EL PISO' : 'GROUND TO FLOOR'}</span>
+              </button>
+
+              <div className="my-0.5 border-t border-[#99EEFF]/20" role="separator" />
+
+              <button
+                ref={(el) => {
+                  viewItemRefs.current[6] = el;
+                }}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={showScaleReference}
+                aria-label={
+                  language === 'es'
+                    ? `Referencia de escala humana 1.75 m (${showScaleReference ? 'activa' : 'inactiva'})`
+                    : `Human scale reference 1.75 m (${showScaleReference ? 'on' : 'off'})`
+                }
+                title={
+                  language === 'es'
+                    ? 'Mostrar u ocultar silueta humana de 1.75 m apoyada en y = 0'
+                    : 'Toggle 1.75 m human silhouette grounded at y = 0'
+                }
+                onClick={() => {
+                  onToggleScaleReference();
+                }}
+                className={`viewer-focus-ring min-h-[38px] w-full px-3 py-1.5 rounded flex items-center justify-between gap-2 font-mono-telemetry text-xs font-bold border transition-colors duration-150 cursor-pointer text-left ${
+                  showScaleReference
+                    ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                    : 'bg-[#162937] text-slate-200 border-transparent hover:bg-[#244156] hover:border-[#99EEFF]/40 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <User
+                    className={`w-3.5 h-3.5 shrink-0 ${showScaleReference ? 'text-black' : 'text-[#99EEFF]'}`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {language === 'es' ? 'REFERENCIA DE ESCALA' : 'SCALE REFERENCE'}
+                  </span>
+                </span>
+                <span
+                  className={`text-[10px] shrink-0 tabular-nums ${
+                    showScaleReference ? 'text-black font-black' : 'text-[#99EEFF]'
+                  }`}
+                >
+                  1.75 m
+                </span>
+              </button>
+            </div>
           </div>
         )}
       </div>

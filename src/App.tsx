@@ -120,13 +120,11 @@ function AppContent() {
         return;
       }
 
-      // Hotkey F: Desktop Theater Mode
+      // Hotkey F: Theater Mode (all resolutions)
       if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-          e.preventDefault();
-          setIsTheaterMode((prev) => !prev);
-          soundEngine.playClickSound();
-        }
+        e.preventDefault();
+        setIsTheaterMode((prev) => !prev);
+        soundEngine.playClickSound();
       }
       // Hotkey M: Mute
       else if (e.code === 'KeyM' && !e.ctrlKey && !e.metaKey && !e.altKey) {

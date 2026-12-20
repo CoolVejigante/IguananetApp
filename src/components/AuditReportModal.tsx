@@ -47,6 +47,7 @@ export interface AuditReportData {
   generatedAtIso: string;
   profile: AuditBudgetProfile<string>;
   dimensionsMeters: { x: number; y: number; z: number } | null;
+  scaleReferenceText?: string | null;
   averageFps: number | null;
   evaluation: AuditEvaluation<string>;
   validatorSummary: GltfValidationSummary;
@@ -155,7 +156,8 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
         name: report.assetName,
         modelId: report.modelId,
         isUploadedFile: report.isUploadedFile,
-        dimensionsMeters: report.dimensionsMeters
+        dimensionsMeters: report.dimensionsMeters,
+        scaleVerifiedAgainst: report.scaleReferenceText ?? null
       },
       profile: {
         id: report.profile.id,
@@ -518,6 +520,16 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                       <span className="text-slate-400">{t.inspectionBay.reportDimensions}:</span>
                       <span className="text-[#99EEFF] font-bold text-right">{dimensionsText}</span>
                     </div>
+                    {report.scaleReferenceText && (
+                      <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
+                        <span className="text-slate-400 shrink-0">
+                          {language === 'es' ? 'Escala verificada contra:' : 'Scale verified against:'}
+                        </span>
+                        <span className="text-emerald-300 font-semibold text-right leading-tight">
+                          {report.scaleReferenceText}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-400">{t.inspectionBay.reportAvgFps}:</span>
                       <span className="text-white font-bold text-right">{avgFpsText}</span>
@@ -1075,6 +1087,16 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                 <span className="audit-print-muted">{t.inspectionBay.reportDimensions}:</span>
                 <span className="audit-print-strong font-bold text-right">{dimensionsText}</span>
               </div>
+              {report.scaleReferenceText && (
+                <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
+                  <span className="audit-print-muted shrink-0">
+                    {language === 'es' ? 'Escala verificada contra:' : 'Scale verified against:'}
+                  </span>
+                  <span className="audit-print-strong font-semibold text-right">
+                    {report.scaleReferenceText}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
                 <span className="audit-print-muted">{t.inspectionBay.reportAvgFps}:</span>
                 <span className="audit-print-strong font-bold text-right">{avgFpsText}</span>
