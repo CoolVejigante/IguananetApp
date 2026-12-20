@@ -34,6 +34,14 @@ import { GltfValidationSummary, MeasurementRecord } from '../context/InspectionD
 import { useLanguage } from '../context/LanguageContext';
 import { useViewportMode } from '../hooks/useViewportMode';
 import { StatusChip, StatusChipTone } from './StatusChip';
+import {
+  type UnitSystem,
+  computeComparisonSummary,
+  formatArea,
+  formatDimensionsTuple,
+  formatDistanceLabel,
+  formatHeightPrimary
+} from '../three/units';
 
 export interface AuditReportBriefContext {
   brief: ClientBriefScenario;
@@ -46,8 +54,11 @@ export interface AuditReportData {
   isUploadedFile: boolean;
   generatedAtIso: string;
   profile: AuditBudgetProfile<string>;
+  unitSystem: UnitSystem;
   dimensionsMeters: { x: number; y: number; z: number } | null;
-  scaleReferenceText?: string | null;
+  footprintAreaM2: number | null;
+  surfaceAreaM2: number | null;
+  activeVisualReferences: Array<'human' | 'skyscraper'>;
   averageFps: number | null;
   evaluation: AuditEvaluation<string>;
   validatorSummary: GltfValidationSummary;
@@ -156,8 +167,7 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
         name: report.assetName,
         modelId: report.modelId,
         isUploadedFile: report.isUploadedFile,
-        dimensionsMeters: report.dimensionsMeters,
-        scaleVerifiedAgainst: report.scaleReferenceText ?? null
+        dimensionsMeters: report.dimensionsMeters
       },
       profile: {
         id: report.profile.id,
@@ -190,13 +200,47 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
         messages: report.validatorMessages,
         errorMessage: report.validatorSummary.errorMessage ?? null
       },
-      measurementsMeters: report.measurements.map((m) => ({
-        id: m.id,
-        distanceMeters: m.distanceMeters,
-        pointA: m.pointA,
-        pointB: m.pointB,
-        createdAt: m.createdAt
-      })),
+      measurementsAndComparison: {
+        unitSystem: report.unitSystem,
+        heightMeters: report.dimensionsMeters?.y ?? null,
+        heightFormatted:
+          report.dimensionsMeters !== null
+            ? formatHeightPrimary(report.dimensionsMeters.y, report.unitSystem)
+            : null,
+        dimensionsFormatted: formatDimensionsTuple(report.dimensionsMeters, report.unitSystem),
+        footprintAreaM2: report.footprintAreaM2,
+        footprintAreaFormatted:
+          report.footprintAreaM2 !== null
+            ? formatArea(report.footprintAreaM2, report.unitSystem)
+            : null,
+        surfaceAreaM2: report.surfaceAreaM2,
+        surfaceAreaFormatted:
+          report.surfaceAreaM2 !== null
+            ? formatArea(report.surfaceAreaM2, report.unitSystem)
+            : null,
+        activeVisualReferences: report.activeVisualReferences,
+        comparisons: {
+          human: {
+            referenceMeters: 1.75,
+            heightRatio: comparison.humanHeightRatio,
+            description: language === 'es' ? comparison.humanTextEs : comparison.humanTextEn
+          },
+          skyscraper: {
+            referenceMeters: 150,
+            heightRatio: comparison.skyscraperHeightRatio,
+            description:
+              language === 'es' ? comparison.skyscraperTextEs : comparison.skyscraperTextEn
+          }
+        },
+        drawnLineMeasurements: report.measurements.map((m) => ({
+          id: m.id,
+          distanceMeters: m.distanceMeters,
+          distanceFormatted: formatDistanceLabel(m.distanceMeters, report.unitSystem),
+          pointA: m.pointA,
+          pointB: m.pointB,
+          createdAt: m.createdAt
+        }))
+      },
       clientBriefSimulation: report.briefContext
         ? {
             isFictional: report.briefContext.brief.isFictional,
@@ -307,9 +351,47 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
     }
   ];
 
-  const dimensionsText = report.dimensionsMeters
-    ? `${report.dimensionsMeters.x.toFixed(2)} × ${report.dimensionsMeters.y.toFixed(2)} × ${report.dimensionsMeters.z.toFixed(2)} m`
-    : UNMEASURED;
+  const comparison = computeComparisonSummary(
+    report.dimensionsMeters?.y ?? null,
+    report.unitSystem
+  );
+  const dimensionsText = formatDimensionsTuple(report.dimensionsMeters, report.unitSystem);
+  const heightText =
+    report.dimensionsMeters !== null
+      ? formatHeightPrimary(report.dimensionsMeters.y, report.unitSystem)
+      : UNMEASURED;
+  const footprintAreaText =
+    report.footprintAreaM2 !== null
+      ? formatArea(report.footprintAreaM2, report.unitSystem)
+      : UNMEASURED;
+  const surfaceAreaText =
+    report.surfaceAreaM2 !== null
+      ? formatArea(report.surfaceAreaM2, report.unitSystem)
+      : UNMEASURED;
+  const unitSystemLabel =
+    report.unitSystem === 'imperial'
+      ? language === 'es'
+        ? 'Imperial (ft / in / ft²)'
+        : 'Imperial (ft / in / ft²)'
+      : language === 'es'
+        ? 'Métrico (m / cm / m²)'
+        : 'Metric (m / cm / m²)';
+  const activeRefsText =
+    report.activeVisualReferences.length === 0
+      ? language === 'es'
+        ? 'Ninguna'
+        : 'None'
+      : report.activeVisualReferences
+          .map((ref) =>
+            ref === 'human'
+              ? language === 'es'
+                ? `Persona (${comparison.humanRefLabel})`
+                : `Human (${comparison.humanRefLabel})`
+              : language === 'es'
+                ? `Rascacielos (${comparison.skyscraperRefLabel})`
+                : `Skyscraper (${comparison.skyscraperRefLabel})`
+          )
+          .join(', ');
 
   const avgFpsText = report.averageFps !== null ? `${report.averageFps} FPS` : UNMEASURED;
 
@@ -517,19 +599,47 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                       </span>
                     </div>
                     <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
-                      <span className="text-slate-400">{t.inspectionBay.reportDimensions}:</span>
-                      <span className="text-[#99EEFF] font-bold text-right">{dimensionsText}</span>
+                      <span className="text-slate-400">
+                        {language === 'es' ? 'Unidades:' : 'Units:'}
+                      </span>
+                      <span className="text-slate-200 font-semibold text-right">{unitSystemLabel}</span>
                     </div>
-                    {report.scaleReferenceText && (
-                      <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
-                        <span className="text-slate-400 shrink-0">
-                          {language === 'es' ? 'Escala verificada contra:' : 'Scale verified against:'}
-                        </span>
-                        <span className="text-emerald-300 font-semibold text-right leading-tight">
-                          {report.scaleReferenceText}
-                        </span>
-                      </div>
-                    )}
+                    <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
+                      <span className="text-slate-400">
+                        {language === 'es' ? 'Altura:' : 'Height:'}
+                      </span>
+                      <span className="text-[#99EEFF] font-bold text-right tabular-nums">{heightText}</span>
+                    </div>
+                    <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
+                      <span className="text-slate-400">{t.inspectionBay.reportDimensions}:</span>
+                      <span className="text-[#99EEFF] font-bold text-right tabular-nums">{dimensionsText}</span>
+                    </div>
+                    <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
+                      <span className="text-slate-400">
+                        {language === 'es' ? 'Área huella / sup.:' : 'Footprint / surface:'}
+                      </span>
+                      <span className="text-[#99EEFF] font-bold text-right tabular-nums">
+                        {footprintAreaText} / {surfaceAreaText}
+                      </span>
+                    </div>
+                    <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
+                      <span className="text-slate-400 shrink-0">
+                        {language === 'es' ? 'vs. Persona:' : 'vs. Human:'}
+                      </span>
+                      <span className="text-slate-200 text-right leading-tight">
+                        {language === 'es' ? comparison.humanTextEs : comparison.humanTextEn}
+                      </span>
+                    </div>
+                    <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
+                      <span className="text-slate-400 shrink-0">
+                        {language === 'es' ? 'vs. Rascacielos:' : 'vs. Skyscraper:'}
+                      </span>
+                      <span className="text-slate-200 text-right leading-tight">
+                        {language === 'es'
+                          ? comparison.skyscraperTextEs
+                          : comparison.skyscraperTextEn}
+                      </span>
+                    </div>
                     <div className="flex justify-between gap-2">
                       <span className="text-slate-400">{t.inspectionBay.reportAvgFps}:</span>
                       <span className="text-white font-bold text-right">{avgFpsText}</span>
@@ -1013,10 +1123,8 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                                   {m.pointA.z.toFixed(2)}) → ({m.pointB.x.toFixed(2)},{' '}
                                   {m.pointB.y.toFixed(2)}, {m.pointB.z.toFixed(2)})
                                 </td>
-                                <td className={`${isShortLandscape ? 'py-1' : 'py-2'} pl-1.5 text-right text-[#99EEFF] font-bold whitespace-nowrap`}>
-                                  {m.distanceMeters < 1
-                                    ? `${m.distanceMeters.toFixed(3)} m`
-                                    : `${m.distanceMeters.toFixed(2)} m`}
+                                <td className={`${isShortLandscape ? 'py-1' : 'py-2'} pl-1.5 text-right text-[#99EEFF] font-bold whitespace-nowrap tabular-nums`}>
+                                  {formatDistanceLabel(m.distanceMeters, report.unitSystem)}
                                 </td>
                               </tr>
                             ))}
@@ -1084,19 +1192,33 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                 </span>
               </div>
               <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
-                <span className="audit-print-muted">{t.inspectionBay.reportDimensions}:</span>
-                <span className="audit-print-strong font-bold text-right">{dimensionsText}</span>
+                <span className="audit-print-muted">
+                  {language === 'es' ? 'Sistema de unidades:' : 'Unit system:'}
+                </span>
+                <span className="audit-print-strong font-bold text-right">{unitSystemLabel}</span>
               </div>
-              {report.scaleReferenceText && (
-                <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
-                  <span className="audit-print-muted shrink-0">
-                    {language === 'es' ? 'Escala verificada contra:' : 'Scale verified against:'}
-                  </span>
-                  <span className="audit-print-strong font-semibold text-right">
-                    {report.scaleReferenceText}
-                  </span>
-                </div>
-              )}
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
+                <span className="audit-print-muted">
+                  {language === 'es' ? 'Altura:' : 'Height:'}
+                </span>
+                <span className="audit-print-strong font-bold text-right tabular-nums">{heightText}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
+                <span className="audit-print-muted">{t.inspectionBay.reportDimensions}:</span>
+                <span className="audit-print-strong font-bold text-right tabular-nums">{dimensionsText}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
+                <span className="audit-print-muted">
+                  {language === 'es' ? 'Área de huella:' : 'Footprint area:'}
+                </span>
+                <span className="audit-print-strong font-bold text-right tabular-nums">{footprintAreaText}</span>
+              </div>
+              <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
+                <span className="audit-print-muted">
+                  {language === 'es' ? 'Área superficial total:' : 'Total surface area:'}
+                </span>
+                <span className="audit-print-strong font-bold text-right tabular-nums">{surfaceAreaText}</span>
+              </div>
               <div className="flex justify-between gap-3 border-b border-slate-200 pb-1">
                 <span className="audit-print-muted">{t.inspectionBay.reportAvgFps}:</span>
                 <span className="audit-print-strong font-bold text-right">{avgFpsText}</span>
@@ -1242,10 +1364,38 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
             </div>
           )}
 
-          <div className="audit-print-card rounded-lg border p-4 space-y-2">
+          <div className="audit-print-card rounded-lg border p-4 space-y-3">
             <h3 className="audit-print-strong font-heading font-bold text-xs uppercase">
-              {t.inspectionBay.reportMeasurements}
+              {language === 'es'
+                ? 'Mediciones y Comparación'
+                : 'Measurements & Comparison'}
             </h3>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-xs font-mono-telemetry border-b border-slate-200 pb-2">
+              <div className="flex justify-between gap-2">
+                <span className="audit-print-muted">
+                  {language === 'es' ? 'vs. Persona:' : 'vs. Human:'}
+                </span>
+                <span className="audit-print-strong text-right">
+                  {language === 'es' ? comparison.humanTextEs : comparison.humanTextEn}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="audit-print-muted">
+                  {language === 'es' ? 'vs. Rascacielos:' : 'vs. Skyscraper:'}
+                </span>
+                <span className="audit-print-strong text-right">
+                  {language === 'es' ? comparison.skyscraperTextEs : comparison.skyscraperTextEn}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2 col-span-2">
+                <span className="audit-print-muted">
+                  {language === 'es'
+                    ? 'Referencias visuales activas en captura:'
+                    : 'Active visual references in capture:'}
+                </span>
+                <span className="audit-print-strong text-right">{activeRefsText}</span>
+              </div>
+            </div>
             {report.measurements.length === 0 ? (
               <p className="audit-print-muted font-mono-telemetry text-xs">{UNMEASURED}</p>
             ) : (
@@ -1258,10 +1408,8 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                         ({m.pointA.x.toFixed(2)}, {m.pointA.y.toFixed(2)}, {m.pointA.z.toFixed(2)}) → (
                         {m.pointB.x.toFixed(2)}, {m.pointB.y.toFixed(2)}, {m.pointB.z.toFixed(2)})
                       </td>
-                      <td className="py-1.5 pl-2 text-right audit-print-strong font-bold">
-                        {m.distanceMeters < 1
-                          ? `${m.distanceMeters.toFixed(3)} m`
-                          : `${m.distanceMeters.toFixed(2)} m`}
+                      <td className="py-1.5 pl-2 text-right audit-print-strong font-bold tabular-nums">
+                        {formatDistanceLabel(m.distanceMeters, report.unitSystem)}
                       </td>
                     </tr>
                   ))}

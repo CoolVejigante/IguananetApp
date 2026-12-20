@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
+  Building2,
   ChevronDown,
   ChevronUp,
   Eye,
@@ -20,6 +21,11 @@ import {
   User
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
+import {
+  type UnitSystem,
+  formatHumanHeightBadge,
+  formatSkyscraperHeightBadge
+} from '../three/units';
 
 type OpenMenuId = 'view' | 'light' | null;
 type MenuPlacement = 'top' | 'bottom';
@@ -40,17 +46,18 @@ export interface ViewerToolbarProps {
   exposure: number;
   exposureLabel: string;
   onChangeExposure: (val: number) => void;
-  modelUpAxis: 'Y' | 'Z';
   modelYawDeg: number;
-  onToggleUpAxis: () => void;
   onRotateYaw90: () => void;
   onGroundModel: () => void;
-  showScaleReference: boolean;
-  onToggleScaleReference: () => void;
+  unitSystem: UnitSystem;
+  showHumanComparison: boolean;
+  onToggleHumanComparison: () => void;
+  showSkyscraperComparison: boolean;
+  onToggleSkyscraperComparison: () => void;
 }
 
-const VIEW_MENU_ESTIMATED_HEIGHT = 384;
-const VIEW_MENU_WIDTH = 248;
+const VIEW_MENU_ESTIMATED_HEIGHT = 404;
+const VIEW_MENU_WIDTH = 252;
 const LIGHT_MENU_ESTIMATED_HEIGHT = 96;
 const LIGHT_MENU_WIDTH = 232;
 const VIEW_MENU_ID = 'viewer-toolbar-view-menu';
@@ -79,13 +86,14 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
   exposure,
   exposureLabel,
   onChangeExposure,
-  modelUpAxis,
   modelYawDeg,
-  onToggleUpAxis,
   onRotateYaw90,
   onGroundModel,
-  showScaleReference,
-  onToggleScaleReference
+  unitSystem,
+  showHumanComparison,
+  onToggleHumanComparison,
+  showSkyscraperComparison,
+  onToggleSkyscraperComparison
 }) => {
   const [openMenu, setOpenMenu] = useState<OpenMenuId>(null);
   const [menuPosition, setMenuPosition] = useState<MenuPosition>({
@@ -101,7 +109,8 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
   const exposureSliderRef = useRef<HTMLInputElement | null>(null);
   const pendingFocusTargetRef = useRef<'first' | 'last' | 'slider' | null>(null);
 
-  const isViewIndicatorActive = isWireframe || autoRotate || showScaleReference;
+  const isViewIndicatorActive =
+    isWireframe || autoRotate || showHumanComparison || showSkyscraperComparison;
   const isExplodeDisabled = activeExplodedCount < 2;
 
   const computeMenuPosition = useCallback(
@@ -474,33 +483,6 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
                 role="menuitem"
                 aria-label={
                   language === 'es'
-                    ? `Cambiar eje vertical entre Y-up y Z-up (actual: ${modelUpAxis}-up)`
-                    : `Toggle vertical axis between Y-up and Z-up (current: ${modelUpAxis}-up)`
-                }
-                title={
-                  language === 'es'
-                    ? 'Alternar orientación vertical del modelo (Y-up / Z-up)'
-                    : 'Toggle model vertical axis (Y-up / Z-up)'
-                }
-                onClick={() => {
-                  onToggleUpAxis();
-                }}
-                className="viewer-focus-ring min-h-[38px] w-full px-3 py-1.5 rounded flex items-center justify-between gap-2 font-mono-telemetry text-xs font-bold border bg-[#162937] text-slate-200 border-transparent hover:bg-[#244156] hover:border-[#99EEFF]/40 hover:text-white transition-colors duration-150 cursor-pointer text-left"
-              >
-                <span>Y-up / Z-up</span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] bg-[#F57E00] text-black">
-                  {modelUpAxis}-UP
-                </span>
-              </button>
-
-              <button
-                ref={(el) => {
-                  viewItemRefs.current[4] = el;
-                }}
-                type="button"
-                role="menuitem"
-                aria-label={
-                  language === 'es'
                     ? `Girar modelo 90 grados (actual: ${modelYawDeg}°)`
                     : `Rotate model 90 degrees (current: ${modelYawDeg}°)`
                 }
@@ -523,7 +505,7 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
 
               <button
                 ref={(el) => {
-                  viewItemRefs.current[5] = el;
+                  viewItemRefs.current[4] = el;
                 }}
                 type="button"
                 role="menuitem"
@@ -546,6 +528,51 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
               </button>
 
               <div className="my-0.5 border-t border-[#99EEFF]/20" role="separator" />
+              <div className="px-2 pt-0.5 pb-0.5 text-[10px] font-mono-telemetry font-bold uppercase tracking-wider text-slate-400">
+                {language === 'es' ? 'COMPARACIÓN VISUAL (ARRASTRABLE)' : 'VISUAL COMPARISON (DRAGGABLE)'}
+              </div>
+
+              <button
+                ref={(el) => {
+                  viewItemRefs.current[5] = el;
+                }}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={showHumanComparison}
+                aria-label={
+                  language === 'es'
+                    ? `Comparar con figura humana ${formatHumanHeightBadge(unitSystem)} (${showHumanComparison ? 'activa' : 'inactiva'})`
+                    : `Compare with human figure ${formatHumanHeightBadge(unitSystem)} (${showHumanComparison ? 'on' : 'off'})`
+                }
+                title={
+                  language === 'es'
+                    ? 'Mostrar figura humana de 1.75 m (arrastrable sobre el piso)'
+                    : 'Toggle 1.75 m human silhouette (draggable on floor)'
+                }
+                onClick={onToggleHumanComparison}
+                className={`viewer-focus-ring min-h-[38px] w-full px-3 py-1.5 rounded flex items-center justify-between gap-2 font-mono-telemetry text-xs font-bold border transition-colors duration-150 cursor-pointer text-left ${
+                  showHumanComparison
+                    ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                    : 'bg-[#162937] text-slate-200 border-transparent hover:bg-[#244156] hover:border-[#99EEFF]/40 hover:text-white'
+                }`}
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <User
+                    className={`w-3.5 h-3.5 shrink-0 ${showHumanComparison ? 'text-black' : 'text-[#99EEFF]'}`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {language === 'es' ? 'PERSONA' : 'HUMAN'}
+                  </span>
+                </span>
+                <span
+                  className={`text-[10px] shrink-0 tabular-nums ${
+                    showHumanComparison ? 'text-black font-black' : 'text-[#99EEFF]'
+                  }`}
+                >
+                  {formatHumanHeightBadge(unitSystem)}
+                </span>
+              </button>
 
               <button
                 ref={(el) => {
@@ -553,41 +580,39 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
                 }}
                 type="button"
                 role="menuitemcheckbox"
-                aria-checked={showScaleReference}
+                aria-checked={showSkyscraperComparison}
                 aria-label={
                   language === 'es'
-                    ? `Referencia de escala humana 1.75 m (${showScaleReference ? 'activa' : 'inactiva'})`
-                    : `Human scale reference 1.75 m (${showScaleReference ? 'on' : 'off'})`
+                    ? `Comparar con rascacielos promedio ${formatSkyscraperHeightBadge(unitSystem)} (${showSkyscraperComparison ? 'activo' : 'inactivo'})`
+                    : `Compare with average skyscraper ${formatSkyscraperHeightBadge(unitSystem)} (${showSkyscraperComparison ? 'on' : 'off'})`
                 }
                 title={
                   language === 'es'
-                    ? 'Mostrar u ocultar silueta humana de 1.75 m apoyada en y = 0'
-                    : 'Toggle 1.75 m human silhouette grounded at y = 0'
+                    ? 'Mostrar rascacielos promedio de 150 m (arrastrable sobre el piso)'
+                    : 'Toggle 150 m average skyscraper (draggable on floor)'
                 }
-                onClick={() => {
-                  onToggleScaleReference();
-                }}
+                onClick={onToggleSkyscraperComparison}
                 className={`viewer-focus-ring min-h-[38px] w-full px-3 py-1.5 rounded flex items-center justify-between gap-2 font-mono-telemetry text-xs font-bold border transition-colors duration-150 cursor-pointer text-left ${
-                  showScaleReference
+                  showSkyscraperComparison
                     ? 'bg-[#F57E00] text-black border-[#F57E00]'
                     : 'bg-[#162937] text-slate-200 border-transparent hover:bg-[#244156] hover:border-[#99EEFF]/40 hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2 min-w-0">
-                  <User
-                    className={`w-3.5 h-3.5 shrink-0 ${showScaleReference ? 'text-black' : 'text-[#99EEFF]'}`}
+                  <Building2
+                    className={`w-3.5 h-3.5 shrink-0 ${showSkyscraperComparison ? 'text-black' : 'text-[#99EEFF]'}`}
                     aria-hidden="true"
                   />
                   <span className="truncate">
-                    {language === 'es' ? 'REFERENCIA DE ESCALA' : 'SCALE REFERENCE'}
+                    {language === 'es' ? 'RASCACIELOS' : 'SKYSCRAPER'}
                   </span>
                 </span>
                 <span
                   className={`text-[10px] shrink-0 tabular-nums ${
-                    showScaleReference ? 'text-black font-black' : 'text-[#99EEFF]'
+                    showSkyscraperComparison ? 'text-black font-black' : 'text-[#99EEFF]'
                   }`}
                 >
-                  1.75 m
+                  {formatSkyscraperHeightBadge(unitSystem)}
                 </span>
               </button>
             </div>

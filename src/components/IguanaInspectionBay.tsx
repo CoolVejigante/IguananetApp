@@ -14,6 +14,7 @@
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
@@ -52,9 +53,11 @@ import {
   RectangleHorizontal,
   FileText,
   Briefcase,
-  Copy,
-  Check,
-  Scale
+  Building2,
+  User,
+  RotateCcw,
+  Move,
+  ArrowDownToLine
 } from 'lucide-react';
 import type { GltfIssueSeverity, GltfValidationReport } from 'gltf-validator';
 import { soundEngine } from '../services/sound-effects';
@@ -156,20 +159,30 @@ import {
   groundModel
 } from '../three/grounding';
 import {
-  type CalibrationOverride,
+  type ComparisonPropId,
   type SourceUnitId,
-  CALIBRATION_PRESETS,
   SOURCE_UNIT_FACTORS,
   buildHumanScaleSilhouette,
-  disposeHumanSilhouette,
-  formatRegistrySnippet,
-  formatScaleDisplay,
-  loadCalibrationOverrides,
-  positionHumanSilhouette,
-  removeCalibrationOverride,
+  buildSkyscraperComparisonProp,
+  disposeComparisonProp,
+  groundHumanComparisonProp,
+  positionComparisonProps,
   resolveModelUnitScale,
-  saveCalibrationOverride
+  updateComparisonLabel
 } from '../three/scale';
+import {
+  type UnitSystem,
+  computeAssetMeshMetrics,
+  computeComparisonSummary,
+  computeMeshSurfaceAreaM2,
+  formatArea,
+  formatClearance,
+  formatDimensionsTuple,
+  formatDistanceLabel,
+  formatHeightPrimary,
+  formatHumanHeightBadge,
+  formatSkyscraperHeightBadge
+} from '../three/units';
 
 export type { ExplodedComponent };
 
@@ -286,7 +299,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const [exposure, setExposure] = useState<number>(1.15);
   const exposureRef = useRef<number>(exposure);
   exposureRef.current = exposure;
-  const [modelUpAxis, setModelUpAxis] = useState<ModelUpAxis>('Y');
   const [modelYawDeg, setModelYawDeg] = useState<number>(0);
   const modelUpAxisRef = useRef<ModelUpAxis>('Y');
   const modelYawDegRef = useRef<number>(0);
@@ -294,22 +306,21 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const groundedOffsetRef = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
   const cachedRestBoxRef = useRef<THREE.Box3 | null>(null);
   const lastGridSpecRef = useRef<AdaptiveGridSpec>(chooseAdaptiveGridSpec(1.0));
-  const [calibrationOverrides, setCalibrationOverrides] = useState<
-    Record<string, CalibrationOverride>
-  >(() => loadCalibrationOverrides());
-  const calibrationOverridesRef = useRef(calibrationOverrides);
-  calibrationOverridesRef.current = calibrationOverrides;
+  const [unitSystem, setUnitSystem] = useState<UnitSystem>('metric');
+  const unitSystemRef = useRef<UnitSystem>('metric');
+  unitSystemRef.current = unitSystem;
   const [uploadSourceUnit, setUploadSourceUnit] = useState<SourceUnitId>('m');
   const uploadSourceUnitRef = useRef<SourceUnitId>('m');
-  const [showScaleReference, setShowScaleReference] = useState<boolean>(false);
-  const showScaleReferenceRef = useRef<boolean>(false);
-  const [isCalibrateOpen, setIsCalibrateOpen] = useState<boolean>(false);
-  const [calibratePresetId, setCalibratePresetId] = useState<
-    'door' | 'ceiling' | 'floor_to_floor' | 'human' | 'custom'
-  >('floor_to_floor');
-  const [calibrateCustomValue, setCalibrateCustomValue] = useState<string>('2.75');
-  const [copiedScaleSnippet, setCopiedScaleSnippet] = useState<boolean>(false);
-  const [lastCalibratedSnippet, setLastCalibratedSnippet] = useState<string | null>(null);
+  const [showHumanComparison, setShowHumanComparison] = useState<boolean>(false);
+  const showHumanComparisonRef = useRef<boolean>(false);
+  const [humanTransformMode, setHumanTransformMode] = useState<'translate' | 'rotate'>('translate');
+  const humanTransformModeRef = useRef<'translate' | 'rotate'>('translate');
+  const [isHumanGizmoVisible, setIsHumanGizmoVisible] = useState<boolean>(true);
+  const isHumanGizmoVisibleRef = useRef<boolean>(true);
+  const [humanElevationMeters, setHumanElevationMeters] = useState<number>(0);
+  const humanElevationRef = useRef<number>(0);
+  const [showSkyscraperComparison, setShowSkyscraperComparison] = useState<boolean>(false);
+  const showSkyscraperComparisonRef = useRef<boolean>(false);
   const activeUnitScaleRef = useRef<number>(1);
   const rawOrientedSizeRef = useRef<THREE.Vector3>(new THREE.Vector3(1, 1, 1));
   const [uploadedModelName, setUploadedModelName] = useState<string | null>(null);
@@ -726,6 +737,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     fileSizeBytes: number | null;
     maxTextureResolution: number | null;
     dimensionsMeters: { x: number; y: number; z: number } | null;
+    footprintAreaM2: number | null;
+    surfaceAreaM2: number | null;
     baseClearanceMeters: number | null;
     dracoStatus: string;
     topology: AssetTopologyProbe;
@@ -736,6 +749,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     fileSizeBytes: null,
     maxTextureResolution: null,
     dimensionsMeters: null,
+    footprintAreaM2: null,
+    surfaceAreaM2: null,
     baseClearanceMeters: null,
     dracoStatus: '—',
     topology: EMPTY_TOPOLOGY_PROBE
@@ -752,7 +767,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     envTarget: THREE.WebGLRenderTarget | null;
     floorGridGroup: THREE.Group | null;
     contactShadowMesh: THREE.Mesh | null;
-    scaleSilhouette: THREE.Group | null;
+    humanComparison: THREE.Group | null;
+    humanTransformControls: TransformControls | null;
+    skyscraperComparison: THREE.Group | null;
     guideLinesGroup: THREE.Group | null;
     measureGroup: THREE.Group | null;
     measureAssets: {
@@ -776,7 +793,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     envTarget: null,
     floorGridGroup: null,
     contactShadowMesh: null,
-    scaleSilhouette: null,
+    humanComparison: null,
+    humanTransformControls: null,
+    skyscraperComparison: null,
     guideLinesGroup: null,
     measureGroup: null,
     measureAssets: null,
@@ -1136,7 +1155,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   );
 
   const formatDistanceMeters = (meters: number): string => {
-    return meters < 1 ? `${meters.toFixed(3)} m` : `${meters.toFixed(2)} m`;
+    return formatDistanceLabel(meters, unitSystem);
   };
 
   const formatFileSizeMb = (bytes: number | null): string => {
@@ -1318,7 +1337,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       if (floorGroup) {
         disposeFloorGridGroup(floorGroup);
-        const built = buildAdaptiveFloorGrid(spec, safeScale, activeLang);
+        const built = buildAdaptiveFloorGrid(spec, safeScale, activeLang, unitSystemRef.current);
         floorGroup.add(built);
       }
 
@@ -1367,7 +1386,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     const yawDeg = meta?.yawDeg ?? 0;
     modelUpAxisRef.current = upAxis;
     modelYawDegRef.current = yawDeg;
-    setModelUpAxis(upAxis);
     setModelYawDeg(yawDeg);
     applyModelOrientation(pivot, upAxis, yawDeg);
 
@@ -1378,16 +1396,22 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
     const orientedSize = grounded.restBox.getSize(new THREE.Vector3());
     const footprint = Math.max(orientedSize.x, orientedSize.z, 0.2);
+    const footprintAreaM2 =
+      orientedSize.x > 0 && orientedSize.z > 0 ? orientedSize.x * orientedSize.z : null;
+    const surfaceAreaM2 = computeMeshSurfaceAreaM2(wrapper);
+    const assetMetrics = computeAssetMeshMetrics(wrapper);
     rebuildFloorAndShadows(footprint, 1);
 
     renderInfoRef.current.needsSync = true;
     setStats({
-      vertices: totalVertices > 0 ? totalVertices : null,
-      triangles: null,
-      drawCalls: null,
+      vertices: assetMetrics.vertices > 0 ? assetMetrics.vertices : totalVertices > 0 ? totalVertices : null,
+      triangles: assetMetrics.triangles > 0 ? assetMetrics.triangles : null,
+      drawCalls: assetMetrics.drawCalls > 0 ? assetMetrics.drawCalls : null,
       fileSizeBytes: null,
       maxTextureResolution: 0,
       dimensionsMeters,
+      footprintAreaM2,
+      surfaceAreaM2,
       baseClearanceMeters: grounded.baseClearanceMeters,
       dracoStatus: 'PROCEDURAL FALLBACK',
       topology
@@ -1492,6 +1516,115 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
   }, [computeFramedCameraPose]);
 
+  const handleResetComparisonPositions = useCallback(() => {
+    soundEngine.playClickSound();
+    positionComparisonProps(
+      sceneRefs.current.humanComparison,
+      sceneRefs.current.skyscraperComparison,
+      cachedRestBoxRef.current
+    );
+    humanElevationRef.current = 0;
+    setHumanElevationMeters(0);
+  }, []);
+
+  const handleGroundHumanComparison = useCallback(() => {
+    soundEngine.playClickSound();
+    const human = sceneRefs.current.humanComparison;
+    if (!human) return;
+    const nextY = groundHumanComparisonProp(human);
+    humanElevationRef.current = nextY;
+    setHumanElevationMeters(Math.abs(nextY) < 0.004 ? 0 : nextY);
+  }, []);
+
+  const handleResetHumanComparison = useCallback(() => {
+    soundEngine.playClickSound();
+    positionComparisonProps(
+      sceneRefs.current.humanComparison,
+      null,
+      cachedRestBoxRef.current,
+      'human'
+    );
+    humanElevationRef.current = 0;
+    setHumanElevationMeters(0);
+  }, []);
+
+  const handleFrameComparison = useCallback(() => {
+    const camera = sceneRefs.current.camera;
+    const controls = sceneRefs.current.controls;
+    if (!camera || !controls) return;
+    soundEngine.playClickSound();
+    cameraTweenRef.current = null;
+
+    const unionBox = new THREE.Box3();
+    const modelGroup = sceneRefs.current.currentMeshGroup;
+    if (modelGroup) {
+      if (cachedRestBoxRef.current && explodeFactorRef.current <= 0.01) {
+        unionBox.union(cachedRestBoxRef.current);
+      } else {
+        modelGroup.updateMatrixWorld(true);
+        unionBox.union(computeExactWorldBox3(modelGroup));
+      }
+    }
+
+    const human = sceneRefs.current.humanComparison;
+    if (human && showHumanComparisonRef.current) {
+      human.updateMatrixWorld(true);
+      unionBox.expandByPoint(new THREE.Vector3(human.position.x - 0.35, 0, human.position.z - 0.3));
+      unionBox.expandByPoint(new THREE.Vector3(human.position.x + 0.35, 2.0, human.position.z + 0.3));
+    }
+
+    const skyscraper = sceneRefs.current.skyscraperComparison;
+    if (skyscraper && showSkyscraperComparisonRef.current) {
+      skyscraper.updateMatrixWorld(true);
+      unionBox.expandByPoint(
+        new THREE.Vector3(skyscraper.position.x - 16, 0, skyscraper.position.z - 16)
+      );
+      unionBox.expandByPoint(
+        new THREE.Vector3(skyscraper.position.x + 16, 162, skyscraper.position.z + 16)
+      );
+    }
+
+    if (unionBox.isEmpty()) {
+      handleResetCamera();
+      return;
+    }
+
+    const center = unionBox.getCenter(new THREE.Vector3());
+    const size = unionBox.getSize(new THREE.Vector3());
+    const sphere = unionBox.getBoundingSphere(new THREE.Sphere());
+    const radius = Math.max(sphere.radius, 0.25);
+
+    const viewDir = new THREE.Vector3(4.2, 2.5, 5.2).normalize();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const right = new THREE.Vector3().crossVectors(worldUp, viewDir).normalize();
+    const up = new THREE.Vector3().crossVectors(viewDir, right).normalize();
+
+    const projWidth =
+      Math.abs(right.x) * size.x + Math.abs(right.y) * size.y + Math.abs(right.z) * size.z;
+    const projHeight =
+      Math.abs(up.x) * size.x + Math.abs(up.y) * size.y + Math.abs(up.z) * size.z;
+    const projDepth =
+      Math.abs(viewDir.x) * size.x + Math.abs(viewDir.y) * size.y + Math.abs(viewDir.z) * size.z;
+
+    const vFov = THREE.MathUtils.degToRad(camera.fov);
+    const aspect = Math.max(camera.aspect || 1, 0.05);
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+
+    const distV = (Math.max(projHeight * 0.5, 0.05) / Math.tan(vFov / 2)) * 1.18;
+    const distH = (Math.max(projWidth * 0.5, 0.05) / Math.tan(hFov / 2)) * 1.18;
+    const requiredDist = Math.max(distV, distH) + projDepth * 0.5;
+
+    camera.near = Math.max(Math.min(radius * 0.008, 0.1), 0.01);
+    camera.far = Math.max(radius * 40, requiredDist * 6, 1200);
+    camera.updateProjectionMatrix();
+
+    controls.minDistance = Math.max(Math.min(radius * 0.05, 0.25), 0.05);
+    controls.maxDistance = Math.max(requiredDist * 2.2, radius * 16, 400);
+    controls.target.copy(center);
+    camera.position.copy(center).addScaledVector(viewDir, requiredDist);
+    controls.update();
+  }, [handleResetCamera]);
+
   const applyOrientationAndGround = useCallback(
     (nextUpAxis: ModelUpAxis, nextYawDeg: number, recenterCamera = true) => {
       const wrapper = sceneRefs.current.currentMeshGroup;
@@ -1512,7 +1645,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const normalizedYaw = ((nextYawDeg % 360) + 360) % 360;
       modelUpAxisRef.current = nextUpAxis;
       modelYawDegRef.current = normalizedYaw;
-      setModelUpAxis(nextUpAxis);
       setModelYawDeg(normalizedYaw);
 
       wrapper.rotation.set(0, 0, 0);
@@ -1524,7 +1656,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const grounded = groundModel(wrapper, 1);
       groundedOffsetRef.current.copy(grounded.offset);
       cachedRestBoxRef.current = grounded.restBox;
-      positionHumanSilhouette(sceneRefs.current.scaleSilhouette, grounded.restBox);
+      positionComparisonProps(
+        sceneRefs.current.humanComparison,
+        sceneRefs.current.skyscraperComparison,
+        grounded.restBox
+      );
+      humanElevationRef.current = 0;
+      setHumanElevationMeters(0);
 
       restMatricesRef.current = captureRestMatrices(wrapper);
       if (innerObj) {
@@ -1540,12 +1678,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         y: orientedSize.y,
         z: orientedSize.z
       };
+      const footprintAreaM2 =
+        dimsMeters.x > 0 && dimsMeters.z > 0 ? dimsMeters.x * dimsMeters.z : null;
+      const surfaceAreaM2 = computeMeshSurfaceAreaM2(wrapper);
       const footprintMeters = Math.max(dimsMeters.x, dimsMeters.z);
       rebuildFloorAndShadows(footprintMeters, 1);
 
       setStats((prev) => ({
         ...prev,
         dimensionsMeters: dimsMeters,
+        footprintAreaM2,
+        surfaceAreaM2,
         baseClearanceMeters: grounded.baseClearanceMeters
       }));
 
@@ -1556,12 +1699,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     },
     [isExplodedView, rebuildFloorAndShadows, syncMeasureProjections, handleResetCamera]
   );
-
-  const handleToggleUpAxis = useCallback(() => {
-    soundEngine.playClickSound();
-    const nextAxis: ModelUpAxis = modelUpAxisRef.current === 'Y' ? 'Z' : 'Y';
-    applyOrientationAndGround(nextAxis, modelYawDegRef.current, true);
-  }, [applyOrientationAndGround]);
 
   const handleRotateYaw90 = useCallback(() => {
     soundEngine.playClickSound();
@@ -1610,7 +1747,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const grounded = groundModel(wrapper, 1);
       groundedOffsetRef.current.copy(grounded.offset);
       cachedRestBoxRef.current = grounded.restBox;
-      positionHumanSilhouette(sceneRefs.current.scaleSilhouette, grounded.restBox);
+      positionComparisonProps(
+        sceneRefs.current.humanComparison,
+        sceneRefs.current.skyscraperComparison,
+        grounded.restBox
+      );
+      humanElevationRef.current = 0;
+      setHumanElevationMeters(0);
 
       restMatricesRef.current = captureRestMatrices(wrapper);
       if (Math.abs(ratio - 1) > 1e-6) {
@@ -1623,12 +1766,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         y: orientedMetersSize.y,
         z: orientedMetersSize.z
       };
+      const footprintAreaM2 =
+        dimsMeters.x > 0 && dimsMeters.z > 0 ? dimsMeters.x * dimsMeters.z : null;
+      const surfaceAreaM2 = computeMeshSurfaceAreaM2(wrapper);
       const footprintMeters = Math.max(dimsMeters.x, dimsMeters.z);
       rebuildFloorAndShadows(footprintMeters, 1);
 
       setStats((prev) => ({
         ...prev,
         dimensionsMeters: dimsMeters,
+        footprintAreaM2,
+        surfaceAreaM2,
         baseClearanceMeters: grounded.baseClearanceMeters
       }));
 
@@ -1672,142 +1820,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const isUploadedObjOrStl = Boolean(
     isCustomUpload && uploadedModelName && (activeFileExt === 'obj' || activeFileExt === 'stl')
   );
-
-  const activeScaleDisplay = useMemo(
-    () =>
-      formatScaleDisplay({
-        referencia: isCustomUpload ? null : BLENDER_MODELS_REGISTRY[activeModelId]?.referencia,
-        calibrationOverride: calibrationOverrides[activeModelKey] ?? null,
-        isUploaded: isCustomUpload,
-        fileExt: activeFileExt,
-        uploadSourceUnit
-      }),
-    [activeModelId, activeModelKey, calibrationOverrides, isCustomUpload, activeFileExt, uploadSourceUnit]
-  );
-
-  const latestModelMeasurement =
-    visibleMeasurements.length > 0 ? visibleMeasurements[visibleMeasurements.length - 1] : null;
-
-  const selectedCalibratePreset = useMemo(
-    () => CALIBRATION_PRESETS.find((p) => p.id === calibratePresetId) ?? CALIBRATION_PRESETS[2],
-    [calibratePresetId]
-  );
-
-  const calibrateTargetMeters = useMemo(() => {
-    if (selectedCalibratePreset.meters !== null) return selectedCalibratePreset.meters;
-    const parsed = Number.parseFloat(calibrateCustomValue);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-  }, [selectedCalibratePreset, calibrateCustomValue]);
-
-  const previewCalibratedFactor = useMemo(() => {
-    if (
-      !latestModelMeasurement ||
-      !Number.isFinite(latestModelMeasurement.distanceMeters) ||
-      latestModelMeasurement.distanceMeters <= 0 ||
-      calibrateTargetMeters === null
-    ) {
-      return null;
-    }
-    const currentFactor =
-      activeUnitScaleRef.current > 0 && Number.isFinite(activeUnitScaleRef.current)
-        ? activeUnitScaleRef.current
-        : 1;
-    return currentFactor * (calibrateTargetMeters / latestModelMeasurement.distanceMeters);
-  }, [latestModelMeasurement, calibrateTargetMeters]);
-
-  const handleApplyCalibration = useCallback(() => {
-    if (
-      !latestModelMeasurement ||
-      calibrateTargetMeters === null ||
-      previewCalibratedFactor === null ||
-      !Number.isFinite(previewCalibratedFactor) ||
-      previewCalibratedFactor <= 0
-    ) {
-      return;
-    }
-    soundEngine.playPillarSwitchSound();
-    const override: CalibrationOverride = {
-      unitScale: previewCalibratedFactor,
-      referenceLabelEs: selectedCalibratePreset.labelEs,
-      referenceLabelEn: selectedCalibratePreset.labelEn,
-      referenceMeters: calibrateTargetMeters,
-      calibratedAt: new Date().toISOString()
-    };
-    const nextMap = saveCalibrationOverride(activeModelKey, override);
-    setCalibrationOverrides(nextMap);
-    const snippet = formatRegistrySnippet(activeModelKey, previewCalibratedFactor);
-    setLastCalibratedSnippet(snippet);
-    setCopiedScaleSnippet(false);
-    applyLiveUnitScale(previewCalibratedFactor, true);
-  }, [
-    activeModelKey,
-    applyLiveUnitScale,
-    calibrateTargetMeters,
-    latestModelMeasurement,
-    previewCalibratedFactor,
-    selectedCalibratePreset
-  ]);
-
-  const handleResetCalibration = useCallback(() => {
-    soundEngine.playClickSound();
-    const nextMap = removeCalibrationOverride(activeModelKey);
-    setCalibrationOverrides(nextMap);
-    setLastCalibratedSnippet(null);
-    setCopiedScaleSnippet(false);
-
-    const registryMeta = BLENDER_MODELS_REGISTRY[activeModelId];
-    const baseScale = resolveModelUnitScale({
-      rawOrientedSize: rawOrientedSizeRef.current,
-      referencia: isCustomUpload ? null : registryMeta?.referencia,
-      registryUnitScale: isCustomUpload ? 1 : registryMeta?.unitScale,
-      calibrationOverride: null,
-      isUploaded: isCustomUpload,
-      fileExt: activeFileExt,
-      uploadSourceUnit
-    });
-    applyLiveUnitScale(baseScale, true);
-  }, [
-    activeFileExt,
-    activeModelId,
-    activeModelKey,
-    applyLiveUnitScale,
-    isCustomUpload,
-    uploadSourceUnit
-  ]);
-
-  const handleCopyScaleSnippet = useCallback(async () => {
-    const snippet =
-      lastCalibratedSnippet ??
-      formatRegistrySnippet(activeModelKey, activeUnitScaleRef.current);
-    try {
-      await navigator.clipboard.writeText(snippet);
-      setCopiedScaleSnippet(true);
-      soundEngine.playClickSound();
-      window.setTimeout(() => setCopiedScaleSnippet(false), 1800);
-    } catch {
-      // Ignore clipboard failures in restricted contexts
-    }
-  }, [activeModelKey, lastCalibratedSnippet]);
-
-  // Reset inline calibration drawer when switching model
-  useEffect(() => {
-    setIsCalibrateOpen(false);
-    setLastCalibratedSnippet(null);
-    setCopiedScaleSnippet(false);
-  }, [activeModelKey]);
-
-  // Allow Escape to close the inline scale calibration panel
-  useEffect(() => {
-    if (!isCalibrateOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setIsCalibrateOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isCalibrateOpen]);
 
   // ============================================================================
   // MOTOR DE VISTA EXPLOSIONADA (DISASSEMBLY & EXPLODED VIEW VECTOR ENGINE)
@@ -1924,7 +1936,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       modelUpAxisRef.current = defaultUpAxis;
       modelYawDegRef.current = defaultYawDeg;
-      setModelUpAxis(defaultUpAxis);
       setModelYawDeg(defaultYawDeg);
       applyModelOrientation(pivot, defaultUpAxis, defaultYawDeg);
 
@@ -1935,12 +1946,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       rawOrientedSizeRef.current.copy(orientedRawSize);
 
       // 4. Factor único unitScale (1 unidad de escena = 1 metro real), aplicado UNA sola vez a la raíz
-      const activeOverride = calibrationOverridesRef.current[nextModelKey] ?? null;
       const unitScale = resolveModelUnitScale({
         rawOrientedSize: orientedRawSize,
         referencia: isUploadedNow ? null : registryMeta?.referencia,
         registryUnitScale: isUploadedNow ? 1 : registryMeta?.unitScale,
-        calibrationOverride: activeOverride,
         isUploaded: isUploadedNow,
         fileExt,
         uploadSourceUnit: uploadSourceUnitRef.current
@@ -1959,7 +1968,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const grounded = groundModel(wrapper, 1);
       groundedOffsetRef.current.copy(grounded.offset);
       cachedRestBoxRef.current = grounded.restBox;
-      positionHumanSilhouette(sceneRefs.current.scaleSilhouette, grounded.restBox);
+      positionComparisonProps(
+        sceneRefs.current.humanComparison,
+        sceneRefs.current.skyscraperComparison,
+        grounded.restBox
+      );
+      humanElevationRef.current = 0;
+      setHumanElevationMeters(0);
 
       const orientedMetersSize = grounded.restBox.getSize(new THREE.Vector3());
       const hasValidSize =
@@ -1974,6 +1989,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             z: orientedMetersSize.z
           }
         : null;
+      const footprintAreaM2 =
+        dimensionsMeters && dimensionsMeters.x > 0 && dimensionsMeters.z > 0
+          ? dimensionsMeters.x * dimensionsMeters.z
+          : null;
+      const surfaceAreaM2 = computeMeshSurfaceAreaM2(wrapper);
 
       console.info(
         `[Iguana3D Scale] ${nextModelKey} | Box3 crudo: ${rawSize.x.toFixed(3)}×${rawSize.y.toFixed(3)}×${rawSize.z.toFixed(3)} | unitScale: ${unitScale.toFixed(6)} | Final (1u=1m): ${dimensionsMeters ? `${dimensionsMeters.x.toFixed(3)}×${dimensionsMeters.y.toFixed(3)}×${dimensionsMeters.z.toFixed(3)} m` : '—'}`
@@ -2008,16 +2028,19 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       setIsCustomUpload(isUploadedNow);
       extractInspectedParts(object, activeModelIdRef.current, isUploadedNow);
 
-      // 7. Actualización de telemetría de inspección y topología real (triangles/drawCalls se leen tras renderizar el frame)
+      // 7. Actualización de telemetría estrictamente del activo (aislada de la figura humana, rascacielos, gizmo y grilla)
       const topology = probeObjectTopology(object, uploadedModelRef.current.originalMaterialsMap);
+      const assetMetrics = computeAssetMeshMetrics(wrapper);
       renderInfoRef.current.needsSync = true;
       setStats({
-        vertices: totalVerts > 0 ? totalVerts : null,
-        triangles: null,
-        drawCalls: null,
+        vertices: assetMetrics.vertices > 0 ? assetMetrics.vertices : totalVerts > 0 ? totalVerts : null,
+        triangles: assetMetrics.triangles > 0 ? assetMetrics.triangles : null,
+        drawCalls: assetMetrics.drawCalls > 0 ? assetMetrics.drawCalls : null,
         fileSizeBytes,
         maxTextureResolution,
         dimensionsMeters,
+        footprintAreaM2,
+        surfaceAreaM2,
         baseClearanceMeters: grounded.baseClearanceMeters,
         dracoStatus:
           compressionLabel ??
@@ -2278,7 +2301,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     floorGridGroup.position.set(0, 0, 0);
     const initialGridSpec = chooseAdaptiveGridSpec(1.0);
     lastGridSpecRef.current = initialGridSpec;
-    floorGridGroup.add(buildAdaptiveFloorGrid(initialGridSpec, 1, languageRef.current));
+    floorGridGroup.add(
+      buildAdaptiveFloorGrid(initialGridSpec, 1, languageRef.current, unitSystemRef.current)
+    );
     scene.add(floorGridGroup);
     sceneRefs.current.floorGridGroup = floorGridGroup;
 
@@ -2289,12 +2314,16 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     scene.add(contactShadowMesh);
     sceneRefs.current.contactShadowMesh = contactShadowMesh;
 
-    // Silueta humana procedural de 1.75 m para referencia de escala (excluida de Box3 y raycast)
-    const scaleSilhouette = buildHumanScaleSilhouette();
-    scaleSilhouette.visible = showScaleReferenceRef.current;
-    positionHumanSilhouette(scaleSilhouette, cachedRestBoxRef.current);
-    scene.add(scaleSilhouette);
-    sceneRefs.current.scaleSilhouette = scaleSilhouette;
+    // Objetos de comparación visual arrastrables sobre y = 0 (Persona 1.75 m y Rascacielos 150 m)
+    const humanComparison = buildHumanScaleSilhouette(unitSystemRef.current);
+    humanComparison.visible = showHumanComparisonRef.current;
+    const skyscraperComparison = buildSkyscraperComparisonProp(unitSystemRef.current);
+    skyscraperComparison.visible = showSkyscraperComparisonRef.current;
+    positionComparisonProps(humanComparison, skyscraperComparison, cachedRestBoxRef.current);
+    scene.add(humanComparison);
+    scene.add(skyscraperComparison);
+    sceneRefs.current.humanComparison = humanComparison;
+    sceneRefs.current.skyscraperComparison = skyscraperComparison;
 
     // Grupo para líneas guía CAD vectoriales de la Vista Explosionada
     const guideLinesGroup = new THREE.Group();
@@ -2396,9 +2425,110 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     let lastCleanTap: { x: number; y: number; time: number; pointerType: string } | null = null;
     let lastHoverCheckMs = 0;
 
+    const floorDragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const floorHitPoint = new THREE.Vector3();
+    let dragComparison: {
+      propId: ComparisonPropId;
+      prop: THREE.Group;
+      pointerId: number;
+      offset: THREE.Vector3;
+    } | null = null;
+
+    let humanTransformControls: TransformControls | null = null;
+    let isHumanGizmoDragging = false;
+
+    const getComparisonHitboxes = (): THREE.Object3D[] => {
+      const boxes: THREE.Object3D[] = [];
+      const includeHumanFloorDrag = showHumanComparisonRef.current && !isHumanGizmoVisibleRef.current;
+      const candidates: Array<{ group: THREE.Group | null; visible: boolean }> = [
+        { group: humanComparison, visible: includeHumanFloorDrag },
+        { group: skyscraperComparison, visible: showSkyscraperComparisonRef.current }
+      ];
+      for (const c of candidates) {
+        if (!c.group || !c.visible) continue;
+        c.group.traverse((child) => {
+          if (child.userData?.isComparisonHitbox) boxes.push(child);
+        });
+      }
+      return boxes;
+    };
+
+    const endComparisonDrag = (pointerId?: number) => {
+      if (!dragComparison) return;
+      if (pointerId !== undefined && dragComparison.pointerId !== pointerId) return;
+      try {
+        renderer?.domElement.releasePointerCapture(dragComparison.pointerId);
+      } catch {
+        // Ignore if pointer capture already released
+      }
+      dragComparison = null;
+      if (controls && !isHumanGizmoDragging) controls.enabled = true;
+      if (renderer) renderer.domElement.style.cursor = '';
+    };
+
     const onCanvasPointerDown = (e: PointerEvent) => {
       if (e.pointerType === 'mouse' && e.button !== 0) {
         return;
+      }
+
+      if (isViewerExpandedRef.current) {
+        wakeExpandedControlsRef.current();
+      }
+
+      // Priority 0: Yield immediately when interacting with the human 3D TransformControls pivot gizmo
+      if (
+        humanTransformControls &&
+        humanTransformControls.enabled &&
+        (isHumanGizmoDragging || humanTransformControls.dragging || humanTransformControls.axis !== null)
+      ) {
+        measureDownPos = null;
+        lastCleanTap = null;
+        return;
+      }
+
+      // Priority 1: Drag visible 3D comparison prop across y = 0 when not measuring
+      if (!isMeasureModeRef.current && e.button === 0 && renderer && controls && activePointers.size === 0) {
+        const hitboxes = getComparisonHitboxes();
+        if (hitboxes.length > 0) {
+          const rect = renderer.domElement.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(pointerNdc, camera);
+            const propHits = raycaster.intersectObjects(hitboxes, false);
+            if (propHits.length > 0) {
+              const propId = propHits[0].object.userData?.comparisonId as ComparisonPropId | undefined;
+              const targetProp =
+                propId === 'human'
+                  ? humanComparison
+                  : propId === 'skyscraper'
+                    ? skyscraperComparison
+                    : null;
+              if (propId && targetProp) {
+                const offset = new THREE.Vector3(0, 0, 0);
+                if (raycaster.ray.intersectPlane(floorDragPlane, floorHitPoint)) {
+                  offset.set(
+                    targetProp.position.x - floorHitPoint.x,
+                    0,
+                    targetProp.position.z - floorHitPoint.z
+                  );
+                }
+                dragComparison = { propId, prop: targetProp, pointerId: e.pointerId, offset };
+                controls.enabled = false;
+                measureDownPos = null;
+                lastCleanTap = null;
+                renderer.domElement.style.cursor = 'grabbing';
+                try {
+                  renderer.domElement.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore pointer capture restriction
+                }
+                e.stopPropagation();
+                return;
+              }
+            }
+          }
+        }
       }
 
       activePointers.set(e.pointerId, {
@@ -2413,10 +2543,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         lastCleanTap = null;
       }
 
-      if (isViewerExpandedRef.current) {
-        wakeExpandedControlsRef.current();
-      }
-
       if (!isMeasureModeRef.current || e.button !== 0) {
         measureDownPos = null;
         return;
@@ -2426,6 +2552,28 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
     const onCanvasPointerMove = (e: PointerEvent) => {
       if (!renderer) return;
+
+      // Active TransformControls drag on human reference figure takes absolute priority
+      if (isHumanGizmoDragging || humanTransformControls?.dragging) {
+        return;
+      }
+
+      // Active floor-plane drag for skyscraper (or human when pivot is hidden)
+      if (dragComparison && dragComparison.pointerId === e.pointerId) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(pointerNdc, camera);
+          if (raycaster.ray.intersectPlane(floorDragPlane, floorHitPoint)) {
+            const nextX = THREE.MathUtils.clamp(floorHitPoint.x + dragComparison.offset.x, -400, 400);
+            const nextZ = THREE.MathUtils.clamp(floorHitPoint.z + dragComparison.offset.z, -400, 400);
+            dragComparison.prop.position.set(nextX, dragComparison.prop === humanComparison ? dragComparison.prop.position.y : 0, nextZ);
+          }
+        }
+        return;
+      }
+
       const tracked = activePointers.get(e.pointerId);
       if (tracked && !tracked.moved) {
         const moveThreshold = tracked.pointerType === 'mouse' ? 4 : 8;
@@ -2437,19 +2585,38 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         wakeExpandedControlsRef.current();
       }
 
-      // Throttled 3D hover highlight on desktop mouse when not dragging or measuring
-      if (e.pointerType === 'mouse' && activePointers.size === 0 && !isMeasureModeRef.current) {
+      // Throttled 3D hover highlight & grab cursor over draggable comparison props
+      if (
+        e.pointerType === 'mouse' &&
+        activePointers.size === 0 &&
+        !isMeasureModeRef.current &&
+        !(humanTransformControls && humanTransformControls.enabled && humanTransformControls.axis !== null)
+      ) {
         const now = performance.now();
         if (now - lastHoverCheckMs >= 65) {
           lastHoverCheckMs = now;
-          const targetGroup = sceneRefs.current.currentMeshGroup;
-          if (targetGroup) {
-            const rect = renderer.domElement.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0) {
-              pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-              pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          const rect = renderer.domElement.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+            raycaster.setFromCamera(pointerNdc, camera);
+
+            const hitboxes = getComparisonHitboxes();
+            const overComparison =
+              hitboxes.length > 0 && raycaster.intersectObjects(hitboxes, false).length > 0;
+            if (overComparison) {
+              if (hoveredPartIdRef.current !== null) {
+                hoveredPartIdRef.current = null;
+                setHoveredPartId(null);
+                syncHighlightMaterialsRef.current();
+              }
+              renderer.domElement.style.cursor = 'grab';
+              return;
+            }
+
+            const targetGroup = sceneRefs.current.currentMeshGroup;
+            if (targetGroup) {
               targetGroup.updateMatrixWorld(true);
-              raycaster.setFromCamera(pointerNdc, camera);
               const hits = raycaster
                 .intersectObject(targetGroup, true)
                 .filter((hit) => (hit.object as THREE.Mesh).isMesh);
@@ -2458,8 +2625,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 hoveredPartIdRef.current = hitId;
                 setHoveredPartId(hitId);
                 syncHighlightMaterialsRef.current();
-                renderer.domElement.style.cursor = hitId ? 'pointer' : '';
               }
+              renderer.domElement.style.cursor = hitId ? 'pointer' : '';
             }
           }
         }
@@ -2467,6 +2634,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     };
 
     const onCanvasPointerCancel = (e: PointerEvent) => {
+      if (dragComparison && dragComparison.pointerId === e.pointerId) {
+        endComparisonDrag(e.pointerId);
+        return;
+      }
       activePointers.delete(e.pointerId);
       if (activePointers.size === 0) {
         gestureHadMultiTouch = false;
@@ -2479,6 +2650,13 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
     const onCanvasPointerUp = (e: PointerEvent) => {
       if (!renderer) return;
+      if (dragComparison && dragComparison.pointerId === e.pointerId) {
+        endComparisonDrag(e.pointerId);
+        return;
+      }
+      if (isHumanGizmoDragging || humanTransformControls?.dragging) {
+        return;
+      }
       const tracked = activePointers.get(e.pointerId);
       activePointers.delete(e.pointerId);
       const hadMultiTouch = gestureHadMultiTouch || activePointers.size > 0;
@@ -2880,20 +3058,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         }
       }
 
-      if (
-        renderInfoRef.current.needsSync ||
-        (shouldUpdateUi &&
-          (renderInfoRef.current.committedCalls !== renderCalls ||
-            renderInfoRef.current.committedTriangles !== renderTris))
-      ) {
+      // Keep renderer.info strictly for internal debug perf overlay; NEVER add comparison props, gizmos, or grids to asset Audit stats.
+      if (renderInfoRef.current.needsSync) {
         renderInfoRef.current.needsSync = false;
         renderInfoRef.current.committedCalls = renderCalls;
         renderInfoRef.current.committedTriangles = renderTris;
-        setStats((prev) => ({
-          ...prev,
-          triangles: renderTris > 0 ? renderTris : null,
-          drawCalls: renderCalls > 0 ? renderCalls : null
-        }));
       }
 
       animId = 0;
@@ -2995,6 +3164,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       activePointers.clear();
       gestureHadMultiTouch = false;
       measureDownPos = null;
+      if (humanTransformControls) {
+        const helper = humanTransformControls.getHelper();
+        scene.remove(helper);
+        humanTransformControls.detach();
+        humanTransformControls.dispose();
+        humanTransformControls = null;
+        sceneRefs.current.humanTransformControls = null;
+        isHumanGizmoDragging = false;
+      }
       if (controls) {
         controls.dispose();
         controls = null;
@@ -3105,6 +3283,46 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       controls = nextControls;
       sceneRefs.current.controls = nextControls;
 
+      // Dedicated TransformControls pivot gizmo attached exclusively to the 1.75 m human comparison figure
+      const nextGizmo = new TransformControls(camera, nextRenderer.domElement);
+      nextGizmo.setMode(humanTransformModeRef.current);
+      nextGizmo.setSpace('local');
+      nextGizmo.setSize(0.85);
+      const gizmoHelper = nextGizmo.getHelper();
+      gizmoHelper.userData.isScaleReference = true;
+      gizmoHelper.traverse((node) => {
+        node.userData.isScaleReference = true;
+      });
+      const gizmoActive =
+        showHumanComparisonRef.current &&
+        isHumanGizmoVisibleRef.current &&
+        !isMeasureModeRef.current;
+      nextGizmo.enabled = gizmoActive;
+      gizmoHelper.visible = gizmoActive;
+      nextGizmo.attach(humanComparison);
+      scene.add(gizmoHelper);
+
+      nextGizmo.addEventListener('dragging-changed', (event) => {
+        const dragging = Boolean(event.value);
+        isHumanGizmoDragging = dragging;
+        nextControls.enabled = !dragging;
+        if (dragging) {
+          cameraTweenRef.current = null;
+          lastCleanTap = null;
+          measureDownPos = null;
+        }
+      });
+      nextGizmo.addEventListener('objectChange', () => {
+        const nextY = humanComparison.position.y;
+        const clampedY = Math.abs(nextY) < 0.004 ? 0 : nextY;
+        if (Math.abs(clampedY - humanElevationRef.current) >= 0.005) {
+          humanElevationRef.current = clampedY;
+          setHumanElevationMeters(clampedY);
+        }
+      });
+      humanTransformControls = nextGizmo;
+      sceneRefs.current.humanTransformControls = nextGizmo;
+
       if (preservedPose) {
         camera.position.copy(preservedPose.pos);
         nextControls.target.copy(preservedPose.target);
@@ -3185,10 +3403,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         disposeFloorGridGroup(floorGridGroup);
         contactShadowMesh.geometry.dispose();
         (contactShadowMesh.material as THREE.Material).dispose();
-        disposeHumanSilhouette(scaleSilhouette);
+        disposeComparisonProp(humanComparison);
+        disposeComparisonProp(skyscraperComparison);
         sceneRefs.current.floorGridGroup = null;
         sceneRefs.current.contactShadowMesh = null;
-        sceneRefs.current.scaleSilhouette = null;
+        sceneRefs.current.humanComparison = null;
+        sceneRefs.current.skyscraperComparison = null;
         sceneRefs.current.scene = null;
         sceneRefs.current.camera = null;
         sceneRefs.current.keyLight = null;
@@ -3298,7 +3518,8 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       disposeFloorGridGroup(floorGridGroup);
       contactShadowMesh.geometry.dispose();
       (contactShadowMesh.material as THREE.Material).dispose();
-      disposeHumanSilhouette(scaleSilhouette);
+      disposeComparisonProp(humanComparison);
+      disposeComparisonProp(skyscraperComparison);
 
       if (sceneRefs.current.guideLinesGroup) {
         disposeGroup(sceneRefs.current.guideLinesGroup);
@@ -3337,7 +3558,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       sceneRefs.current.floorGridGroup = null;
       sceneRefs.current.contactShadowMesh = null;
-      sceneRefs.current.scaleSilhouette = null;
+      sceneRefs.current.humanComparison = null;
+      sceneRefs.current.humanTransformControls = null;
+      sceneRefs.current.skyscraperComparison = null;
       sceneRefs.current.scene = null;
       sceneRefs.current.camera = null;
       sceneRefs.current.keyLight = null;
@@ -3404,12 +3627,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           node.receiveShadow = qualityProfile.shadowsEnabled;
         }
       });
-      // Never touch wrapper.scale or unitScale on quality change! Keep dimensions & measurements invariant (±0.001 m).
+      // Never touch wrapper.scale, unitScale, or user-dragged comparison prop positions on quality change.
       if (explodeFactorRef.current <= 0.01) {
         const grounded = groundModel(group, 1);
         groundedOffsetRef.current.copy(grounded.offset);
         cachedRestBoxRef.current = grounded.restBox;
-        positionHumanSilhouette(sceneRefs.current.scaleSilhouette, grounded.restBox);
         setStats((prev) =>
           prev.baseClearanceMeters === grounded.baseClearanceMeters
             ? prev
@@ -3433,23 +3655,55 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     sceneRefs.current.emitMainDebug?.();
   }, [qualityProfile, qualityMode, qualityTier]);
 
-  // Actualizar rótulo de la grilla métrica cuando cambia el idioma (ES / EN)
+  // Actualizar rótulo de la grilla y etiquetas de los objetos de comparación al cambiar idioma o sistema de unidades
   useEffect(() => {
     const floorGroup = sceneRefs.current.floorGridGroup;
-    if (!floorGroup) return;
-    disposeFloorGridGroup(floorGroup);
-    floorGroup.add(buildAdaptiveFloorGrid(lastGridSpecRef.current, 1, language));
-  }, [language]);
-
-  // Sincronizar visibilidad de la silueta humana de 1.75 m
-  useEffect(() => {
-    showScaleReferenceRef.current = showScaleReference;
-    const sil = sceneRefs.current.scaleSilhouette;
-    if (sil) {
-      sil.visible = showScaleReference;
-      positionHumanSilhouette(sil, cachedRestBoxRef.current);
+    if (floorGroup) {
+      disposeFloorGridGroup(floorGroup);
+      floorGroup.add(buildAdaptiveFloorGrid(lastGridSpecRef.current, 1, language, unitSystem));
     }
-  }, [showScaleReference]);
+    updateComparisonLabel(sceneRefs.current.humanComparison, 'human', unitSystem);
+    updateComparisonLabel(sceneRefs.current.skyscraperComparison, 'skyscraper', unitSystem);
+  }, [language, unitSystem]);
+
+  // Sincronizar visibilidad de los objetos de comparación visual (Persona 1.75 m / Rascacielos 150 m) y del pivote 3D humano
+  useEffect(() => {
+    showHumanComparisonRef.current = showHumanComparison;
+    showSkyscraperComparisonRef.current = showSkyscraperComparison;
+    humanTransformModeRef.current = humanTransformMode;
+    isHumanGizmoVisibleRef.current = isHumanGizmoVisible;
+
+    const human = sceneRefs.current.humanComparison;
+    const skyscraper = sceneRefs.current.skyscraperComparison;
+    if (human) human.visible = showHumanComparison;
+    if (skyscraper) skyscraper.visible = showSkyscraperComparison;
+
+    const gizmo = sceneRefs.current.humanTransformControls;
+    if (gizmo) {
+      gizmo.setMode(humanTransformMode);
+      const active = showHumanComparison && isHumanGizmoVisible && !isMeasureMode;
+      gizmo.enabled = active;
+      gizmo.getHelper().visible = active;
+    }
+
+    const camera = sceneRefs.current.camera;
+    const controls = sceneRefs.current.controls;
+    if (showSkyscraperComparison && camera && controls) {
+      if (camera.far < 1200) {
+        camera.far = 1200;
+        camera.updateProjectionMatrix();
+      }
+      if (controls.maxDistance < 600) {
+        controls.maxDistance = 600;
+      }
+    }
+  }, [
+    showHumanComparison,
+    showSkyscraperComparison,
+    humanTransformMode,
+    isHumanGizmoVisible,
+    isMeasureMode
+  ]);
 
   // Sincronizar layout tras cambios de expandido/teatro/telemetría/menús con actualización inmediata en rAF
   useEffect(() => {
@@ -4425,6 +4679,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       ? uploadedModelName
       : BLENDER_MODELS_REGISTRY[activeModelId]?.title ?? null;
 
+    const activeVisualReferences: Array<'human' | 'skyscraper'> = [];
+    if (showHumanComparison) activeVisualReferences.push('human');
+    if (showSkyscraperComparison) activeVisualReferences.push('skyscraper');
+
     setIsBriefModalOpen(false);
     setActiveReport({
       assetName,
@@ -4432,9 +4690,11 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       isUploadedFile: Boolean(uploadedModelName),
       generatedAtIso: new Date().toISOString(),
       profile: resolvedPreset.budgetProfile,
+      unitSystem,
       dimensionsMeters: stats.dimensionsMeters,
-      scaleReferenceText:
-        language === 'es' ? activeScaleDisplay.reportTextEs : activeScaleDisplay.reportTextEn,
+      footprintAreaM2: stats.footprintAreaM2,
+      surfaceAreaM2: stats.surfaceAreaM2,
+      activeVisualReferences,
       averageFps: getMeasuredAverageFps(),
       evaluation: summary.evaluation,
       validatorSummary: gltfValidationSummary,
@@ -4456,15 +4716,21 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       ? uploadedModelName
       : BLENDER_MODELS_REGISTRY[activeModelId]?.title ?? null;
 
+    const activeVisualReferences: Array<'human' | 'skyscraper'> = [];
+    if (showHumanComparison) activeVisualReferences.push('human');
+    if (showSkyscraperComparison) activeVisualReferences.push('skyscraper');
+
     setActiveReport({
       assetName,
       modelId: activeModelId,
       isUploadedFile: Boolean(uploadedModelName),
       generatedAtIso: new Date().toISOString(),
       profile: activeAuditProfile,
+      unitSystem,
       dimensionsMeters: stats.dimensionsMeters,
-      scaleReferenceText:
-        language === 'es' ? activeScaleDisplay.reportTextEs : activeScaleDisplay.reportTextEn,
+      footprintAreaM2: stats.footprintAreaM2,
+      surfaceAreaM2: stats.surfaceAreaM2,
+      activeVisualReferences,
       averageFps: getMeasuredAverageFps(),
       evaluation: auditEvaluation,
       validatorSummary: gltfValidationSummary,
@@ -4606,217 +4872,216 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
           {stats.drawCalls !== null ? stats.drawCalls : '—'}
         </span>
       </div>
-      <div className={`${isShortLandscape ? 'pt-0.5' : 'pt-1'} border-t border-[#99EEFF]/15 space-y-1`}>
-        <div className="flex justify-between items-center text-slate-300 gap-2">
-          <span className="text-slate-400">
-            {language === 'es' ? 'Dimensiones:' : 'Dimensions:'}
+      <div className={`${isShortLandscape ? 'pt-0.5' : 'pt-1.5'} border-t border-[#99EEFF]/20 space-y-1.5`}>
+        {/* Subsección Mediciones: selector Métrico / Imperial sincronizado con MEDIR e Informes */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-heading font-bold text-[9.5px] tracking-wider text-[#99EEFF] uppercase inline-flex items-center gap-1">
+            <Ruler className="w-3 h-3 text-[#F57E00]" aria-hidden="true" />
+            <span>{language === 'es' ? 'Mediciones' : 'Measurements'}</span>
           </span>
-          <span className="text-[#99EEFF] font-bold tabular-nums text-right">
-            {stats.dimensionsMeters
-              ? `${stats.dimensionsMeters.x.toFixed(2)} × ${stats.dimensionsMeters.y.toFixed(2)} × ${stats.dimensionsMeters.z.toFixed(2)} m`
-              : '—'}
-          </span>
-        </div>
-        <div className="flex justify-between items-center text-slate-300 gap-2">
-          <span className="text-slate-400">
-            {language === 'es' ? 'Base sobre el piso:' : 'Base above floor:'}
-          </span>
-          <span className="text-emerald-400 font-bold tabular-nums text-right">
-            {stats.baseClearanceMeters !== null
-              ? `${(Math.abs(stats.baseClearanceMeters) < 0.0005 ? 0 : stats.baseClearanceMeters).toFixed(3)} m`
-              : '—'}
-          </span>
-        </div>
-
-        {/* Insignia de escala con botón "Calibrar" integrado */}
-        {!isShortLandscape && (
           <div
-            className={`mt-1 p-1.5 rounded border space-y-1.5 ${
-              activeScaleDisplay.tipo === 'real'
-                ? 'bg-emerald-950/40 border-emerald-500/40'
-                : activeScaleDisplay.tipo === 'diseño'
-                  ? 'bg-[#F57E00]/10 border-[#F57E00]/45'
-                  : 'bg-slate-900/70 border-slate-600/60'
-            }`}
+            role="group"
+            aria-label={language === 'es' ? 'Sistema de unidades' : 'Unit system'}
+            className="inline-flex rounded border border-[#99EEFF]/35 bg-[#091218] overflow-hidden"
           >
-            <div className="flex items-start justify-between gap-1.5">
-              <span
-                className={`text-[9.5px] leading-snug font-bold flex items-start gap-1 ${
-                  activeScaleDisplay.tipo === 'real'
-                    ? 'text-emerald-300'
-                    : activeScaleDisplay.tipo === 'diseño'
-                      ? 'text-[#F57E00]'
-                      : 'text-slate-300'
-                }`}
-              >
-                <Scale className="w-3 h-3 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  {language === 'es'
-                    ? activeScaleDisplay.badgeTextEs
-                    : activeScaleDisplay.badgeTextEn}
-                </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
+            <button
+              type="button"
+              onClick={() => {
+                if (unitSystem !== 'metric') {
                   soundEngine.playClickSound();
-                  setIsCalibrateOpen((prev) => !prev);
-                }}
-                aria-expanded={isCalibrateOpen}
-                className={`viewer-focus-ring shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold border transition-colors cursor-pointer ${
-                  isCalibrateOpen
-                    ? 'bg-[#F57E00] text-black border-[#F57E00]'
-                    : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/45 hover:bg-[#244156] hover:text-white'
-                }`}
-              >
-                {language === 'es' ? 'Calibrar' : 'Calibrate'}
-              </button>
+                  setUnitSystem('metric');
+                }
+              }}
+              aria-pressed={unitSystem === 'metric'}
+              className={`viewer-focus-ring px-1.5 py-0.5 text-[9px] font-bold transition-colors cursor-pointer ${
+                unitSystem === 'metric'
+                  ? 'bg-[#F57E00] text-black'
+                  : 'text-slate-300 hover:bg-[#162937] hover:text-white'
+              }`}
+            >
+              {language === 'es' ? 'Métrico' : 'Metric'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (unitSystem !== 'imperial') {
+                  soundEngine.playClickSound();
+                  setUnitSystem('imperial');
+                }
+              }}
+              aria-pressed={unitSystem === 'imperial'}
+              className={`viewer-focus-ring px-1.5 py-0.5 text-[9px] font-bold transition-colors cursor-pointer ${
+                unitSystem === 'imperial'
+                  ? 'bg-[#F57E00] text-black'
+                  : 'text-slate-300 hover:bg-[#162937] hover:text-white'
+              }`}
+            >
+              Imperial
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <div className="flex justify-between items-center text-slate-300 gap-2">
+            <span className="text-slate-400">
+              {language === 'es' ? 'Altura:' : 'Height:'}
+            </span>
+            <span className="text-[#99EEFF] font-bold tabular-nums text-right">
+              {stats.dimensionsMeters
+                ? formatHeightPrimary(stats.dimensionsMeters.y, unitSystem)
+                : '—'}
+            </span>
+          </div>
+          <div className="flex justify-between items-center text-slate-300 gap-2">
+            <span className="text-slate-400">
+              {language === 'es' ? 'Dimensiones:' : 'Dimensions:'}
+            </span>
+            <span className="text-[#99EEFF] font-bold tabular-nums text-right">
+              {formatDimensionsTuple(stats.dimensionsMeters, unitSystem)}
+            </span>
+          </div>
+          <div className="flex justify-between items-center text-slate-300 gap-2">
+            <span className="text-slate-400">
+              {language === 'es' ? 'Área de huella:' : 'Footprint area:'}
+            </span>
+            <span className="text-white font-bold tabular-nums text-right">
+              {stats.footprintAreaM2 !== null ? formatArea(stats.footprintAreaM2, unitSystem) : '—'}
+            </span>
+          </div>
+          <div className="flex justify-between items-center text-slate-300 gap-2">
+            <span className="text-slate-400">
+              {language === 'es' ? 'Área superficial:' : 'Surface area:'}
+            </span>
+            <span className="text-white font-bold tabular-nums text-right">
+              {stats.surfaceAreaM2 !== null ? formatArea(stats.surfaceAreaM2, unitSystem) : '—'}
+            </span>
+          </div>
+          <div className="flex justify-between items-center text-slate-300 gap-2">
+            <span className="text-slate-400">
+              {language === 'es' ? 'Base sobre el piso:' : 'Base above floor:'}
+            </span>
+            <span className="text-emerald-400 font-bold tabular-nums text-right">
+              {stats.baseClearanceMeters !== null
+                ? formatClearance(stats.baseClearanceMeters, unitSystem)
+                : '—'}
+            </span>
+          </div>
+        </div>
+
+        {/* Distancias medidas con la herramienta MEDIR */}
+        {visibleMeasurements.length > 0 && (
+          <div className="pt-1 border-t border-[#99EEFF]/15 space-y-0.5">
+            <div className="flex justify-between items-center text-[9.5px] text-slate-400">
+              <span>{language === 'es' ? 'Distancias MEDIR:' : 'MEASURE distances:'}</span>
+              <span className="text-[#F57E00] font-bold">{visibleMeasurements.length}</span>
             </div>
-
-            {isCalibrateOpen && (
-              <div className="pt-1.5 border-t border-[#99EEFF]/20 space-y-1.5 text-[10px]">
-                {!latestModelMeasurement ? (
-                  <div className="space-y-1.5">
-                    <p className="text-slate-300 leading-snug">
-                      {language === 'es'
-                        ? 'Mide 2 puntos conocidos en el modelo con MEDIR para calcular el factor real.'
-                        : 'Measure 2 known points on the model with MEASURE to compute the real factor.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEngine.playClickSound();
-                        isMeasureModeRef.current = true;
-                        setIsMeasureMode(true);
-                        pendingPointRef.current = null;
-                        setPendingMeasurePoint(null);
-                      }}
-                      className="viewer-focus-ring w-full px-2 py-1 rounded bg-[#F57E00] text-black font-bold text-[10px] hover:bg-[#ff9424] cursor-pointer flex items-center justify-center gap-1"
-                    >
-                      <Ruler className="w-3 h-3" aria-hidden="true" />
-                      <span>{language === 'es' ? 'Activar MEDIR' : 'Enable MEASURE'}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <div className="flex justify-between text-slate-300">
-                      <span className="text-slate-400">
-                        {language === 'es' ? 'Última medida:' : 'Latest measure:'}
-                      </span>
-                      <span className="text-[#99EEFF] font-bold tabular-nums">
-                        {latestModelMeasurement.distanceMeters.toFixed(3)} m
-                      </span>
-                    </div>
-
-                    <label className="block space-y-0.5">
-                      <span className="text-slate-400 text-[9px] uppercase">
-                        {language === 'es' ? 'Referencia medida:' : 'Measured reference:'}
-                      </span>
-                      <select
-                        value={calibratePresetId}
-                        onChange={(e) =>
-                          setCalibratePresetId(
-                            e.target.value as
-                              | 'door'
-                              | 'ceiling'
-                              | 'floor_to_floor'
-                              | 'human'
-                              | 'custom'
-                          )
-                        }
-                        className="viewer-focus-ring w-full rounded bg-[#091218] border border-[#99EEFF]/35 text-slate-100 px-1.5 py-1 text-[10px] font-mono-telemetry"
-                      >
-                        {CALIBRATION_PRESETS.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {language === 'es' ? p.labelEs : p.labelEn}
-                            {p.meters !== null ? ` (${p.meters.toFixed(2)} m)` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    {calibratePresetId === 'custom' && (
-                      <label className="block space-y-0.5">
-                        <span className="text-slate-400 text-[9px] uppercase">
-                          {language === 'es' ? 'Valor real (m):' : 'Real value (m):'}
-                        </span>
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0.001"
-                          value={calibrateCustomValue}
-                          onChange={(e) => setCalibrateCustomValue(e.target.value)}
-                          className="viewer-focus-ring w-full rounded bg-[#091218] border border-[#99EEFF]/35 text-white px-1.5 py-1 text-[10px] tabular-nums"
-                        />
-                      </label>
-                    )}
-
-                    {previewCalibratedFactor !== null && (
-                      <div className="flex justify-between text-[9.5px] text-slate-300">
-                        <span className="text-slate-400">
-                          {language === 'es' ? 'Nuevo factor:' : 'New factor:'}
-                        </span>
-                        <span className="text-emerald-300 font-bold tabular-nums">
-                          {previewCalibratedFactor.toFixed(5)}
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        disabled={previewCalibratedFactor === null}
-                        onClick={handleApplyCalibration}
-                        className="viewer-focus-ring flex-1 px-2 py-1 rounded bg-[#F57E00] text-black font-bold text-[10px] hover:bg-[#ff9424] disabled:opacity-45 cursor-pointer"
-                      >
-                        {language === 'es' ? 'Aplicar' : 'Apply'}
-                      </button>
-                      {activeScaleDisplay.isCalibratedOverride && (
-                        <button
-                          type="button"
-                          onClick={handleResetCalibration}
-                          className="viewer-focus-ring px-2 py-1 rounded bg-[#162937] text-slate-200 border border-[#99EEFF]/35 hover:bg-[#244156] text-[10px] cursor-pointer"
-                        >
-                          {language === 'es' ? 'Base' : 'Reset'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                {(lastCalibratedSnippet || activeScaleDisplay.isCalibratedOverride) && (
-                  <div className="pt-1 border-t border-[#99EEFF]/15 space-y-1">
-                    <div className="text-[9px] text-slate-400">
-                      {language === 'es'
-                        ? 'Pegar en BLENDER_MODELS_REGISTRY:'
-                        : 'Paste into BLENDER_MODELS_REGISTRY:'}
-                    </div>
-                    <div className="flex items-center gap-1 bg-[#091218] border border-[#99EEFF]/30 rounded px-1.5 py-1">
-                      <code className="flex-1 text-[9px] text-[#99EEFF] truncate">
-                        {lastCalibratedSnippet ??
-                          formatRegistrySnippet(activeModelKey, activeUnitScaleRef.current)}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={handleCopyScaleSnippet}
-                        aria-label={
-                          language === 'es' ? 'Copiar fragmento de escala' : 'Copy scale snippet'
-                        }
-                        className="viewer-focus-ring p-0.5 rounded text-[#99EEFF] hover:text-white cursor-pointer shrink-0"
-                      >
-                        {copiedScaleSnippet ? (
-                          <Check className="w-3 h-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3 h-3" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
+            <div className="space-y-0.5 max-h-20 overflow-y-auto pr-0.5">
+              {visibleMeasurements.map((m, idx) => (
+                <div
+                  key={m.id}
+                  className="flex justify-between items-center text-[10px] text-slate-200 tabular-nums"
+                >
+                  <span className="text-slate-400">
+                    {language === 'es' ? `Línea #${idx + 1}` : `Line #${idx + 1}`}
+                  </span>
+                  <span className="text-[#99EEFF] font-bold">
+                    {formatDistanceLabel(m.distanceMeters, unitSystem)}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
+
+        {/* Comparación descriptiva y visual 3D arrastrable (Persona 1.75 m / Rascacielos 150 m) */}
+        {!isShortLandscape && (() => {
+          const comp = computeComparisonSummary(
+            stats.dimensionsMeters ? stats.dimensionsMeters.y : null,
+            unitSystem
+          );
+          const hasAnyComparison = showHumanComparison || showSkyscraperComparison;
+          return (
+            <div className="mt-1 p-1.5 rounded border border-[#99EEFF]/25 bg-[#091218]/75 space-y-1.5">
+              <div className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                {language === 'es' ? 'Comparación de escala' : 'Scale comparison'}
+              </div>
+
+              <div className="space-y-0.5 text-[9.5px] leading-snug text-slate-200">
+                <div className="flex items-start gap-1">
+                  <User className="w-3 h-3 shrink-0 mt-0.5 text-[#99EEFF]" aria-hidden="true" />
+                  <span>{language === 'es' ? comp.humanTextEs : comp.humanTextEn}</span>
+                </div>
+                <div className="flex items-start gap-1">
+                  <Building2 className="w-3 h-3 shrink-0 mt-0.5 text-[#F57E00]" aria-hidden="true" />
+                  <span>{language === 'es' ? comp.skyscraperTextEs : comp.skyscraperTextEn}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    setShowHumanComparison((prev) => !prev);
+                  }}
+                  aria-pressed={showHumanComparison}
+                  className={`viewer-focus-ring px-1.5 py-1 rounded text-[9.5px] font-bold border transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                    showHumanComparison
+                      ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                      : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/35 hover:bg-[#244156] hover:text-white'
+                  }`}
+                >
+                  <User className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{formatHumanHeightBadge(unitSystem)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    setShowSkyscraperComparison((prev) => !prev);
+                  }}
+                  aria-pressed={showSkyscraperComparison}
+                  className={`viewer-focus-ring px-1.5 py-1 rounded text-[9.5px] font-bold border transition-colors cursor-pointer flex items-center justify-center gap-1 ${
+                    showSkyscraperComparison
+                      ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                      : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/35 hover:bg-[#244156] hover:text-white'
+                  }`}
+                >
+                  <Building2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{formatSkyscraperHeightBadge(unitSystem)}</span>
+                </button>
+              </div>
+
+              {hasAnyComparison && (
+                <div className="space-y-1 pt-0.5 border-t border-[#99EEFF]/15">
+                  <div className="text-[8.5px] text-slate-400">
+                    {language === 'es'
+                      ? 'Arrastra la figura sobre el piso para posicionarla.'
+                      : 'Drag the reference prop across the floor to reposition.'}
+                  </div>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={handleFrameComparison}
+                      className="viewer-focus-ring flex-1 px-1.5 py-1 rounded text-[9px] font-bold bg-[#162937] text-[#99EEFF] border border-[#99EEFF]/40 hover:bg-[#244156] hover:text-white cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <Maximize2 className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      <span>{language === 'es' ? 'Encuadrar' : 'Frame'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetComparisonPositions}
+                      className="viewer-focus-ring flex-1 px-1.5 py-1 rounded text-[9px] font-bold bg-[#162937] text-slate-200 border border-[#99EEFF]/30 hover:bg-[#244156] hover:text-white cursor-pointer flex items-center justify-center gap-1"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      <span>{language === 'es' ? 'Restablecer' : 'Reset'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </div>
       <div className="flex justify-between items-center text-slate-300 gap-2">
         <span className="text-slate-400 shrink-0">{t.inspectionBay.dracoStatus}:</span>
@@ -6521,17 +6786,141 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     sceneRefs.current.renderer.toneMappingExposure = val;
                   }
                 }}
-                modelUpAxis={modelUpAxis}
                 modelYawDeg={modelYawDeg}
-                onToggleUpAxis={handleToggleUpAxis}
                 onRotateYaw90={handleRotateYaw90}
                 onGroundModel={handleGroundModelAction}
-                showScaleReference={showScaleReference}
-                onToggleScaleReference={() => {
+                unitSystem={unitSystem}
+                showHumanComparison={showHumanComparison}
+                onToggleHumanComparison={() => {
                   soundEngine.playClickSound();
-                  setShowScaleReference((prev) => !prev);
+                  setShowHumanComparison((prev) => !prev);
+                }}
+                showSkyscraperComparison={showSkyscraperComparison}
+                onToggleSkyscraperComparison={() => {
+                  soundEngine.playClickSound();
+                  setShowSkyscraperComparison((prev) => !prev);
                 }}
               />
+            )}
+
+            {/* Compact Vertical Human 3D Pivot Control Panel docked on the RIGHT side of the 3D viewport */}
+            {showHumanComparison && !isStudioChromeHidden && !isMeasureMode && (
+              <div
+                data-canvas-ui="true"
+                onPointerDown={(e) => e.stopPropagation()}
+                className={`absolute z-20 ${
+                  (isExpanded || isTheaterMode) && isTelemetryOpen
+                    ? 'right-3 sm:right-[21rem] top-14'
+                    : isShortLandscape
+                      ? 'right-2 top-2'
+                      : 'right-3 top-1/2 -translate-y-1/2'
+                } w-[114px] flex flex-col gap-1 p-1.5 rounded-lg bg-[#0e1b24]/92 backdrop-blur-md border border-[#99EEFF]/45 shadow-2xl font-mono-telemetry text-[10px] max-h-[calc(100%-6rem)] overflow-y-auto`}
+                role="toolbar"
+                aria-orientation="vertical"
+                aria-label={
+                  language === 'es'
+                    ? 'Pivote 3D de la figura humana'
+                    : 'Human figure 3D pivot'
+                }
+              >
+                <div className="flex flex-col gap-0.5 pb-1 mb-0.5 border-b border-[#99EEFF]/25 text-[#99EEFF]">
+                  <span className="inline-flex items-center gap-1 font-bold text-[10px]">
+                    <User className="w-3 h-3 text-[#F57E00] shrink-0" aria-hidden="true" />
+                    <span>{formatHumanHeightBadge(unitSystem)}</span>
+                  </span>
+                  {Math.abs(humanElevationMeters) >= 0.005 && (
+                    <span className="text-[9px] text-slate-300 tabular-nums leading-none">
+                      Y: {formatClearance(humanElevationMeters, unitSystem)}
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    setHumanTransformMode('translate');
+                    setIsHumanGizmoVisible(true);
+                  }}
+                  aria-pressed={isHumanGizmoVisible && humanTransformMode === 'translate'}
+                  className={`viewer-focus-ring w-full px-2 py-1 rounded font-bold border inline-flex items-center justify-start gap-1.5 transition-colors cursor-pointer ${
+                    isHumanGizmoVisible && humanTransformMode === 'translate'
+                      ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                      : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/30 hover:bg-[#244156] hover:text-white'
+                  }`}
+                >
+                  <Move className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{language === 'es' ? 'Mover' : 'Move'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    setHumanTransformMode('rotate');
+                    setIsHumanGizmoVisible(true);
+                  }}
+                  aria-pressed={isHumanGizmoVisible && humanTransformMode === 'rotate'}
+                  className={`viewer-focus-ring w-full px-2 py-1 rounded font-bold border inline-flex items-center justify-start gap-1.5 transition-colors cursor-pointer ${
+                    isHumanGizmoVisible && humanTransformMode === 'rotate'
+                      ? 'bg-[#F57E00] text-black border-[#F57E00]'
+                      : 'bg-[#162937] text-[#99EEFF] border-[#99EEFF]/30 hover:bg-[#244156] hover:text-white'
+                  }`}
+                >
+                  <RotateCw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{language === 'es' ? 'Rotar' : 'Rotate'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClickSound();
+                    setIsHumanGizmoVisible((prev) => !prev);
+                  }}
+                  aria-pressed={isHumanGizmoVisible}
+                  title={
+                    language === 'es'
+                      ? 'Mostrar u ocultar manipulador 3D'
+                      : 'Show or hide 3D gizmo'
+                  }
+                  className={`viewer-focus-ring w-full px-2 py-1 rounded font-bold border inline-flex items-center justify-start gap-1.5 transition-colors cursor-pointer ${
+                    isHumanGizmoVisible
+                      ? 'bg-[#244156] text-[#99EEFF] border-[#99EEFF]/55 hover:text-white'
+                      : 'bg-[#091218] text-slate-400 border-slate-600 hover:text-white'
+                  }`}
+                >
+                  <Eye className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{language === 'es' ? 'Pivote' : 'Pivot'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleGroundHumanComparison}
+                  title={
+                    language === 'es'
+                      ? 'Apoyar la base de la figura en y = 0'
+                      : 'Seat figure base on y = 0'
+                  }
+                  className="viewer-focus-ring w-full px-2 py-1 rounded font-bold border bg-[#162937] text-emerald-300 border-emerald-500/40 hover:bg-emerald-950/70 hover:text-emerald-200 inline-flex items-center justify-start gap-1.5 transition-colors cursor-pointer"
+                >
+                  <ArrowDownToLine className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{language === 'es' ? 'Apoyar' : 'Ground'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleResetHumanComparison}
+                  title={
+                    language === 'es'
+                      ? 'Restablecer posición y rotación de la figura'
+                      : 'Reset figure position and rotation'
+                  }
+                  className="viewer-focus-ring w-full px-2 py-1 rounded font-bold border bg-[#162937] text-slate-200 border-[#99EEFF]/30 hover:bg-[#244156] hover:text-white inline-flex items-center justify-start gap-1.5 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{language === 'es' ? 'Restablecer' : 'Reset'}</span>
+                </button>
+              </div>
             )}
 
             {/* Unified Collapsible Telemetry Drawer (active in Expanded or Theater Mode) */}

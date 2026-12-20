@@ -132,14 +132,12 @@ export const BLENDER_MODELS_REGISTRY: Record<BuiltinModelId, BlenderModelMeta> =
     category: 'ArchViz Modular Concept',
     fileName: 'modapar.glb',
     relativePath: 'assets/models/modapar.glb',
-    // Guardar unitScale calibrado aquí tras usar "Calibrar" con piso a piso 2.75 m
-    unitScale: 1.0,
     referencia: {
-      etiqueta: 'Edificio de 2 plantas, piso a piso 2.75 m',
-      etiquetaEn: '2-story building, floor-to-floor 2.75 m',
-      valorM: 2.75,
+      etiqueta: 'Edificio sobre pilotes (altura total 9.2 m)',
+      etiquetaEn: 'Elevated building on pilotis (9.2 m total height)',
+      valorM: 9.2,
       eje: 'alto',
-      tipoMedida: 'interna',
+      tipoMedida: 'box3',
       tipo: 'real'
     },
     fileSizeBytes: 1633864,
@@ -175,9 +173,9 @@ export const BLENDER_MODELS_REGISTRY: Record<BuiltinModelId, BlenderModelMeta> =
     fileName: 'garita.glb',
     relativePath: 'assets/models/garita.glb',
     referencia: {
-      etiqueta: 'Garita colonial española (altura exterior ref. NPS/HABS)',
-      etiquetaEn: 'Spanish colonial sentry box (exterior height, NPS/HABS ref.)',
-      valorM: 3.3,
+      etiqueta: 'Garita colonial sobre muralla (altura total 10.2 m, vano ≈ 2.05 m)',
+      etiquetaEn: 'Colonial sentry box on bastion wall (10.2 m total, doorway ≈ 2.05 m)',
+      valorM: 10.2,
       eje: 'alto',
       tipoMedida: 'box3',
       tipo: 'real'
@@ -235,10 +233,10 @@ export const BLENDER_MODELS_REGISTRY: Record<BuiltinModelId, BlenderModelMeta> =
     fileName: 'mallfountain.glb',
     relativePath: 'assets/models/mallfountain.glb',
     referencia: {
-      etiqueta: 'Fuente de centro comercial (estimado de diseño)',
-      etiquetaEn: 'Mall fountain (design estimate)',
-      valorM: 3.2,
-      eje: 'largo',
+      etiqueta: 'Fuente de centro comercial (altura 3.5 m, 2× persona)',
+      etiquetaEn: 'Mall fountain (3.5 m height, 2× human)',
+      valorM: 3.5,
+      eje: 'alto',
       tipoMedida: 'box3',
       tipo: 'diseño'
     },

@@ -13,7 +13,6 @@ import {
   Search,
   Sparkles,
   Split,
-  UserCheck,
   X
 } from 'lucide-react';
 import { soundEngine } from '../services/sound-effects';
@@ -83,7 +82,7 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
   externalInspectRequest = null
 }) => {
   const { t, language } = useLanguage();
-  const { mobileStudioTab, setMobileStudioTab, setActiveOverlayDrawer } = useInspectionData();
+  const { mobileStudioTab, setMobileStudioTab } = useInspectionData();
   const { isShortLandscape } = useViewportMode();
 
   const [selectedInspectModel, setSelectedInspectModel] = useState<BuiltinModelId>(() => {
@@ -543,26 +542,6 @@ export const IguanaPortfolioMatrix: React.FC<IguanaPortfolioMatrixProps> = ({
           })}
           </div>
         )}
-      </div>
-
-      {/* Pinned Footer CTA to Author Profile & Manifesto Overlay (Desktop Rail) */}
-      <div className="hidden lg:block shrink-0 bg-[#162937]/85 border-t border-[#99EEFF]/20 p-2.5">
-        <button
-          type="button"
-          onClick={() => {
-            soundEngine.playClickSound();
-            setActiveOverlayDrawer('profile');
-          }}
-          className="viewer-focus-ring w-full min-h-[40px] px-3 py-2 rounded bg-[#091218]/90 hover:bg-[#244156] border border-[#99EEFF]/30 hover:border-[#99EEFF] text-slate-200 hover:text-white font-mono-telemetry text-[11px] font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer"
-        >
-          <span className="flex items-center gap-2 min-w-0 truncate">
-            <UserCheck className="w-3.5 h-3.5 text-[#F57E00] shrink-0" />
-            <span className="truncate">
-              {language === 'es' ? 'Luis Casanova · Bio & Roadmap' : 'Luis Casanova · Bio & Roadmap'}
-            </span>
-          </span>
-          <span className="text-[#99EEFF] text-[10px] shrink-0">→</span>
-        </button>
       </div>
     </aside>
   );

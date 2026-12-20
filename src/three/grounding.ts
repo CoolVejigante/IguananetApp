@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { type UnitSystem, formatGridStepLabelBySystem } from './units';
 
 export type ModelUpAxis = 'Y' | 'Z';
 
@@ -80,7 +81,8 @@ export function chooseAdaptiveGridSpec(footprintMeters: number): AdaptiveGridSpe
 export function buildAdaptiveFloorGrid(
   spec: AdaptiveGridSpec,
   unitScale: number,
-  language: 'es' | 'en'
+  language: 'es' | 'en',
+  unitSystem: UnitSystem = 'metric'
 ): THREE.Group {
   const safeScale = unitScale > 0 && Number.isFinite(unitScale) ? unitScale : 1;
   const totalSizeScene = Math.max(spec.totalSizeMeters * safeScale, 0.12);
@@ -104,8 +106,8 @@ export function buildAdaptiveFloorGrid(
   }
   group.add(grid);
 
-  // Edge cell ruler label ("Celda: 10 cm")
-  const text = language === 'es' ? spec.labelEs : spec.labelEn;
+  // Edge cell ruler label ("Celda: 10 cm" / "Cell: 3.9 in")
+  const text = formatGridStepLabelBySystem(spec.stepMeters, unitSystem, language);
   const canvas = document.createElement('canvas');
   canvas.width = 320;
   canvas.height = 68;

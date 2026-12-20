@@ -114,40 +114,20 @@ export const PortfolioRoadmapDrawer: React.FC<PortfolioRoadmapDrawerProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="studio-modal-shell viewer-motion relative w-full sm:w-[min(95vw,920px)] h-full sm:h-[min(92dvh,680px)] bg-[#0e1b24]/98 sm:border-2 border-[#99EEFF]/45 sm:clip-chamfer-45 shadow-[0_0_50px_rgba(9,18,24,0.95)] flex flex-col overflow-hidden"
       >
-        {/* Pinned Header + Main Switcher */}
+        {/* Pinned Header (standalone view title; no switcher between Profile and Roadmap) */}
         <div className="studio-modal-header shrink-0 bg-[#162937]/95 border-b border-[#99EEFF]/25 px-3 sm:px-6 py-2 sm:py-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 sm:gap-2 p-1 rounded-md bg-[#091218]/90 border border-[#99EEFF]/25 font-mono-telemetry text-[11px] sm:text-xs min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClickSound();
-                onChangeDrawer('profile');
-              }}
-              className={`viewer-focus-ring min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1 rounded flex items-center gap-1.5 font-bold transition-colors cursor-pointer truncate ${
-                activeDrawer === 'profile'
-                  ? 'bg-[#99EEFF] text-black'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <User className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{t.hud.navProfileDrawer}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClickSound();
-                onChangeDrawer('roadmap');
-              }}
-              className={`viewer-focus-ring min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1 rounded flex items-center gap-1.5 font-bold transition-colors cursor-pointer truncate ${
-                activeDrawer === 'roadmap'
-                  ? 'bg-[#F57E00] text-black'
-                  : 'text-slate-300 hover:text-white'
-              }`}
-            >
-              <Rocket className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{t.hud.navRoadmapDrawer}</span>
-            </button>
+          <div className="flex items-center gap-2 font-mono-telemetry text-xs sm:text-sm font-bold min-w-0">
+            {activeDrawer === 'profile' ? (
+              <>
+                <User className="w-4 h-4 text-[#99EEFF] shrink-0" aria-hidden="true" />
+                <span className="text-[#99EEFF] truncate">{t.hud.navProfileDrawer}</span>
+              </>
+            ) : (
+              <>
+                <Rocket className="w-4 h-4 text-[#F57E00] shrink-0" aria-hidden="true" />
+                <span className="text-[#F57E00] truncate">{t.hud.navRoadmapDrawer}</span>
+              </>
+            )}
           </div>
 
           <button
