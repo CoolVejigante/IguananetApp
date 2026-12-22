@@ -517,14 +517,14 @@ export const MoreToolsDrawer: React.FC<MoreToolsDrawerProps> = ({
                       <span className="text-[#F57E00] font-bold">
                         {language === 'es' ? 'FACTOR DE DESPIECE' : 'EXPLOSION FACTOR'}
                       </span>
-                      <span className="text-[#99EEFF] font-bold">
-                        {Math.round(explodeFactor * 100)}%
+                      <span className="text-[#99EEFF] font-bold tabular-nums">
+                        {Math.round(explodeFactor * 100)}% / 300%
                       </span>
                     </div>
                     <input
                       type="range"
                       min="0"
-                      max="1"
+                      max="3"
                       step="0.01"
                       value={explodeFactor}
                       aria-label={t.inspectionBay.explosionDistance}
@@ -950,72 +950,6 @@ export const ExpandedHudChrome: React.FC<ExpandedHudChromeProps> = ({
             : 'opacity-0 translate-y-2 pointer-events-none'
         }`}
       >
-        {/* Floating Exploded View Slider Bar when Explode is active */}
-        {isExplodedView && (
-          <div
-            className={`w-full max-w-2xl ${
-              isShortLandscape ? 'px-2 py-1 gap-1.5 rounded-lg' : 'px-3 py-1.5 gap-2.5 rounded-xl'
-            } bg-[#0e1b24]/94 backdrop-blur-md border border-[#F57E00]/50 flex items-center shadow-xl`}
-          >
-            <span className="font-mono-telemetry text-[10px] sm:text-[11px] text-[#F57E00] font-bold min-w-[32px]">
-              {Math.round(explodeFactor * 100)}%
-            </span>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              value={explodeFactor}
-              aria-label={t.inspectionBay.explosionDistance}
-              onChange={(e) => onExplodeFactorChange(parseFloat(e.target.value))}
-              className={`viewer-focus-ring flex-1 ${isShortLandscape ? 'h-5' : 'h-8'} touch-none accent-[#F57E00] cursor-pointer`}
-            />
-            <button
-              type="button"
-              onClick={onToggleAutoExplode}
-              className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] px-2 py-0.5 text-[9.5px]' : 'min-h-[44px] sm:min-h-[36px] px-2.5 py-1 text-[10px]'} rounded font-mono-telemetry font-bold border flex items-center gap-1 transition-colors duration-150 cursor-pointer ${
-                autoExplode
-                  ? 'bg-[#99EEFF] text-black border-[#99EEFF]'
-                  : 'bg-[#244156] text-slate-200 border-[#99EEFF]/30'
-              }`}
-            >
-              {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-              <span>AUTO</span>
-            </button>
-            <button
-              type="button"
-              onClick={onToggleGuideLines}
-              className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] px-2 py-0.5 text-[9.5px]' : 'min-h-[44px] sm:min-h-[36px] px-2.5 py-1 text-[10px]'} rounded font-mono-telemetry font-bold border transition-colors duration-150 cursor-pointer ${
-                showGuideLines
-                  ? 'bg-[#244156] text-[#99EEFF] border-[#99EEFF]/50'
-                  : 'bg-[#244156]/50 text-slate-400 border-transparent'
-              }`}
-            >
-              CAD
-            </button>
-            {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
-              <button
-                type="button"
-                onClick={onToggleDecomposedStructure}
-                className={`viewer-focus-ring ${isShortLandscape ? 'min-h-[26px] px-2 py-0.5 text-[9.5px]' : 'min-h-[44px] sm:min-h-[36px] px-2.5 py-1 text-[10px]'} rounded font-mono-telemetry font-bold border flex items-center gap-1 transition-colors duration-150 cursor-pointer ${
-                  isDecomposedStructure
-                    ? 'bg-[#F57E00] text-black border-[#F57E00]'
-                    : 'bg-[#244156] text-slate-200 border-[#99EEFF]/35'
-                }`}
-              >
-                <Boxes className="w-3 h-3" />
-                <span className="hidden sm:inline">
-                  {isDecomposedStructure
-                    ? language === 'es'
-                      ? 'CAPAS'
-                      : 'LAYERS'
-                    : 'ORIGINAL'}
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-
         {/* Single-Row Compact Toolbar */}
         <div
           role="toolbar"
@@ -1077,8 +1011,8 @@ export const ExpandedHudChrome: React.FC<ExpandedHudChromeProps> = ({
             title={
               activeExplodedCount < 2
                 ? language === 'es'
-                  ? 'Modelo de una sola malla; sin piezas separables'
-                  : 'Single-mesh model; no separable parts'
+                  ? 'Este modelo no tiene piezas separadas'
+                  : 'This model has no separable parts'
                 : t.inspectionBay.explodedView
             }
             className={`viewer-focus-ring ${toolbarBtnClass} rounded-lg border font-mono-telemetry font-bold flex items-center justify-center gap-1.5 shrink-0 transition-colors duration-150 cursor-pointer ${

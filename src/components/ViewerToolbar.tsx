@@ -305,8 +305,8 @@ export const ViewerToolbar: React.FC<ViewerToolbarProps> = ({
   const explodedLabelWithCount = `${explodedBaseLabel}${activeExplodedCount > 0 ? ` [${activeExplodedCount}]` : ''}`;
   const explodedTooltip = isExplodeDisabled
     ? language === 'es'
-      ? 'Modelo de una sola malla; sin piezas separables'
-      : 'Single-mesh model; no separable parts'
+      ? 'Este modelo no tiene piezas separadas'
+      : 'This model has no separable parts'
     : language === 'es'
       ? 'Alternar vista explosionada de componentes'
       : 'Toggle exploded view of components';

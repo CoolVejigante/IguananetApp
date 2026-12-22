@@ -48,6 +48,15 @@ export interface AuditReportBriefContext {
   summary: BriefEvaluationSummary;
 }
 
+export interface AuditReportExplodedContext {
+  active: boolean;
+  mode: string;
+  axialAxis?: string;
+  percent: number;
+  focusedPieceName: string | null;
+  focusedSeparationMeters: number | null;
+}
+
 export interface AuditReportData {
   assetName: string | null;
   modelId: string;
@@ -67,6 +76,7 @@ export interface AuditReportData {
   screenshotDataUrl: string | null;
   shareUrl: string;
   briefContext?: AuditReportBriefContext | null;
+  explodedContext?: AuditReportExplodedContext | null;
 }
 
 interface AuditReportModalProps {
@@ -241,6 +251,16 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
           createdAt: m.createdAt
         }))
       },
+      explodedView: report.explodedContext
+        ? {
+            active: report.explodedContext.active,
+            mode: report.explodedContext.mode,
+            axialAxis: report.explodedContext.axialAxis ?? null,
+            percent: report.explodedContext.percent,
+            focusedPieceName: report.explodedContext.focusedPieceName,
+            focusedSeparationMeters: report.explodedContext.focusedSeparationMeters
+          }
+        : null,
       clientBriefSimulation: report.briefContext
         ? {
             isFictional: report.briefContext.brief.isFictional,
@@ -622,6 +642,20 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                         {footprintAreaText} / {surfaceAreaText}
                       </span>
                     </div>
+                    {report.explodedContext?.active && (
+                      <div className={`flex justify-between gap-2 border-b border-[#F57E00]/30 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
+                        <span className="text-[#F57E00]">
+                          {language === 'es' ? 'Despiece:' : 'Exploded:'}
+                        </span>
+                        <span className="text-slate-100 font-bold text-right truncate">
+                          {report.explodedContext.mode}
+                          {report.explodedContext.axialAxis ? ` (${report.explodedContext.axialAxis.toUpperCase()})` : ''} · {report.explodedContext.percent}%
+                          {report.explodedContext.focusedPieceName
+                            ? ` · ${report.explodedContext.focusedPieceName}`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
                     <div className={`flex justify-between gap-2 border-b border-[#99EEFF]/10 ${isShortLandscape ? 'pb-0.5' : 'pb-1'}`}>
                       <span className="text-slate-400 shrink-0">
                         {language === 'es' ? 'vs. Persona:' : 'vs. Human:'}
@@ -1395,6 +1429,24 @@ export const AuditReportModal: React.FC<AuditReportModalProps> = ({ report, onCl
                 </span>
                 <span className="audit-print-strong text-right">{activeRefsText}</span>
               </div>
+              {report.explodedContext?.active && (
+                <div className="flex justify-between gap-2 col-span-2">
+                  <span className="audit-print-muted">
+                    {language === 'es' ? 'Vista explosionada:' : 'Exploded view:'}
+                  </span>
+                  <span className="audit-print-strong text-right">
+                    {report.explodedContext.mode}
+                    {report.explodedContext.axialAxis ? ` (${report.explodedContext.axialAxis.toUpperCase()})` : ''} · {report.explodedContext.percent}%
+                    {report.explodedContext.focusedPieceName
+                      ? ` · ${language === 'es' ? 'Enfocada' : 'Focused'}: ${report.explodedContext.focusedPieceName}${
+                          report.explodedContext.focusedSeparationMeters !== null
+                            ? ` (${formatDistanceLabel(report.explodedContext.focusedSeparationMeters, report.unitSystem)})`
+                            : ''
+                        }`
+                      : ''}
+                  </span>
+                </div>
+              )}
             </div>
             {report.measurements.length === 0 ? (
               <p className="audit-print-muted font-mono-telemetry text-xs">{UNMEASURED}</p>

@@ -133,10 +133,20 @@ import {
 } from '../utils/threeDispose';
 import { buildCompositeGroup } from '../three/proceduralModels';
 import {
-  type ExplodedComponent,
-  applyExplosionToGroup,
-  computeExplodedComponents
+  type AxialAxis,
+  type ExplodeMode,
+  type ExplodeSpeed,
+  type ExplodedAssembly,
+  type ExplodedPiece,
+  EXPLODE_ANIM_BASE_MS,
+  EXPLODE_DEFAULT_TARGET_T,
+  EXPLODE_MAX_T,
+  applyExplodedAssembly,
+  buildExplodedAssembly,
+  computeExplosionOffsets,
+  easeInOutCubic
 } from '../three/explodedView';
+import { ExplodedViewPanel } from './ExplodedViewPanel';
 import {
   type MaterialQualityBackup,
   type TextureQualityBackup,
@@ -184,7 +194,7 @@ import {
   formatSkyscraperHeightBadge
 } from '../three/units';
 
-export type { ExplodedComponent };
+export type { ExplodedPiece };
 
 const AuditReportModal = React.lazy(() =>
   import('./AuditReportModal').then((m) => ({ default: m.AuditReportModal }))
@@ -567,19 +577,49 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const [isMeasureMode, setIsMeasureMode] = useState<boolean>(false);
   const [pendingMeasurePoint, setPendingMeasurePoint] = useState<MeasurementAnchor | null>(null);
 
-  // Exploded View State (Cinemática y Despiece 3D)
+  // Exploded View State (Motor Puro de Despiece 0–300% y Enfoque de Piezas)
   const [isExplodedView, setIsExplodedView] = useState<boolean>(false);
-  const [explodeFactor, setExplodeFactor] = useState<number>(0);
-  const [autoExplode, setAutoExplode] = useState<boolean>(false);
+  const [explodeFactor, setExplodeFactor] = useState<number>(0); // 0.0 to 3.0 (0% to 300%)
+  const [autoExplode, setAutoExplode] = useState<boolean>(false); // Playing state
+  const [explodeMode, setExplodeMode] = useState<ExplodeMode>('radial');
+  const [explodeAxialAxis, setExplodeAxialAxis] = useState<AxialAxis>('y');
+  const [explodeSpeed, setExplodeSpeed] = useState<ExplodeSpeed>(1);
+  const [keepAboveFloor, setKeepAboveFloor] = useState<boolean>(true);
   const [showGuideLines, setShowGuideLines] = useState<boolean>(true);
   const [activeExplodedCount, setActiveExplodedCount] = useState<number>(0);
+  const [explodedPieces, setExplodedPieces] = useState<ExplodedPiece[]>([]);
+  const [focusedPieceId, setFocusedPieceId] = useState<string | null>(null);
+  const [hiddenPieceIds, setHiddenPieceIds] = useState<Set<string>>(() => new Set());
+  const [pieceSeparationMeters, setPieceSeparationMeters] = useState<Map<string, number>>(
+    () => new Map()
+  );
+  const [isExplodedPanelCollapsed, setIsExplodedPanelCollapsed] = useState<boolean>(false);
   const [isDecomposedStructure, setIsDecomposedStructure] = useState<boolean>(false);
 
-  const explodedComponentsRef = useRef<ExplodedComponent[]>([]);
+  const explodedAssemblyRef = useRef<ExplodedAssembly | null>(null);
   const explodeFactorRef = useRef<number>(0);
   const autoExplodeRef = useRef<boolean>(false);
+  const explodeModeRef = useRef<ExplodeMode>('radial');
+  const explodeAxialAxisRef = useRef<AxialAxis>('y');
+  const explodeSpeedRef = useRef<ExplodeSpeed>(1);
+  const keepAboveFloorRef = useRef<boolean>(true);
+  const focusedPieceIdRef = useRef<string | null>(null);
+  const hiddenPieceIdsRef = useRef<Set<string>>(new Set());
+  const explodeAnimRef = useRef<{
+    startT: number;
+    endT: number;
+    startMs: number;
+    durationMs: number;
+  } | null>(null);
+  const savedOverviewMinDistRef = useRef<number | null>(null);
+  const latestSeparationMapRef = useRef<Map<string, number>>(new Map());
+  const latestExplodedBoxRef = useRef<THREE.Box3 | null>(null);
   const autoRotateRef = useRef<boolean>(false);
   const showGuideLinesRef = useRef<boolean>(true);
+  const isExplodedViewRef = useRef<boolean>(false);
+  isExplodedViewRef.current = isExplodedView;
+  const handleFocusExplodedPieceRef = useRef<(pieceId: string) => void>(() => {});
+  const handleOverviewExplodedCameraRef = useRef<() => void>(() => {});
 
   // Interactive Clickable 3D Parts, Highlight & Learning Inspector State
   const [inspectedParts, setInspectedParts] = useState<InspectedPartSummary[]>([]);
@@ -603,6 +643,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     endTarget: THREE.Vector3;
     startMs: number;
     durationMs: number;
+    easing?: 'cubicOut' | 'easeInOutCubic';
   } | null>(null);
   const handleSelectPartRef = useRef<(partId: string | null, focusCamera?: boolean) => void>(() => {});
   const syncHighlightMaterialsRef = useRef<() => void>(() => {});
@@ -860,9 +901,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const syncHighlightMaterials = useCallback(() => {
     clearHighlightClones();
     const selId = selectedPartIdRef.current;
-    const hovId = hoveredPartIdRef.current;
+    const focusedExpId = focusedPieceIdRef.current;
+    const assembly = explodedAssemblyRef.current;
 
-    const applyTint = (mesh: THREE.Mesh, hexColor: number, intensity: number) => {
+    const applyTint = (
+      mesh: THREE.Mesh,
+      hexColor: number,
+      intensity: number,
+      dimFactor?: number
+    ) => {
       if (!mesh.material || highlightClonesRef.current.has(mesh)) return;
       const baseMat = mesh.material;
       highlightClonesRef.current.set(mesh, baseMat);
@@ -870,7 +917,14 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const cloneOne = (m: THREE.Material): THREE.Material => {
         const cloned = m.clone();
         const withEmissive = cloned as THREE.MeshStandardMaterial;
-        if (withEmissive.emissive && typeof withEmissive.emissive.setHex === 'function') {
+        if (typeof dimFactor === 'number') {
+          if (withEmissive.color && typeof withEmissive.color.multiplyScalar === 'function') {
+            withEmissive.color.multiplyScalar(dimFactor);
+          }
+          if (typeof withEmissive.envMapIntensity === 'number') {
+            withEmissive.envMapIntensity *= dimFactor;
+          }
+        } else if (withEmissive.emissive && typeof withEmissive.emissive.setHex === 'function') {
           withEmissive.emissive.setHex(hexColor);
           withEmissive.emissiveIntensity = Math.max(withEmissive.emissiveIntensity ?? 0, intensity);
         } else {
@@ -886,10 +940,22 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       mesh.material = Array.isArray(baseMat) ? baseMat.map(cloneOne) : cloneOne(baseMat);
     };
 
-    if (hovId && hovId !== selId) {
-      const hovMesh = partMeshMapRef.current.get(hovId);
-      if (hovMesh) applyTint(hovMesh, 0x99eeff, 0.35);
+    // When an exploded piece is focused, highlight it in amber and gently dim the rest
+    if (focusedExpId && assembly && assembly.pieces.length > 0) {
+      for (const piece of assembly.pieces) {
+        if (piece.id === focusedExpId) {
+          for (const mesh of piece.members) {
+            applyTint(mesh, 0xf57e00, 0.58);
+          }
+        } else {
+          for (const mesh of piece.members) {
+            applyTint(mesh, 0x000000, 0, 0.48);
+          }
+        }
+      }
+      return;
     }
+
     if (selId) {
       const selMesh = partMeshMapRef.current.get(selId);
       if (selMesh) applyTint(selMesh, 0xf57e00, 0.65);
@@ -1634,12 +1700,30 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       // Never ground while exploded: collapse explosion first so rest pose is preserved at y = 0
       if (isExplodedView || explodeFactorRef.current > 0.01) {
+        explodeAnimRef.current = null;
         setAutoExplode(false);
         autoExplodeRef.current = false;
         setExplodeFactor(0);
         explodeFactorRef.current = 0;
+        focusedPieceIdRef.current = null;
+        setFocusedPieceId(null);
         setIsExplodedView(false);
-        applyExplosionToGroup(explodedComponentsRef.current, 0, sceneRefs.current.guideLinesGroup, false);
+        if (explodedAssemblyRef.current) {
+          applyExplodedAssembly(
+            explodedAssemblyRef.current,
+            sceneRefs.current.currentMeshGroup,
+            {
+              mode: explodeModeRef.current,
+              axialAxis: explodeAxialAxisRef.current,
+              t: 0,
+              keepAboveFloor: keepAboveFloorRef.current
+            },
+            sceneRefs.current.guideLinesGroup,
+            false,
+            qualityProfileRef.current.tier === 'LOW',
+            hiddenPieceIdsRef.current
+          );
+        }
       }
 
       const normalizedYaw = ((nextYawDeg % 360) + 360) % 360;
@@ -1666,9 +1750,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       restMatricesRef.current = captureRestMatrices(wrapper);
       if (innerObj) {
-        const comps = computeExplodedComponents(innerObj, languageRef.current);
-        explodedComponentsRef.current = comps;
-        setActiveExplodedCount(comps.length);
+        const isAtmModel = !uploadedFileRef.current && activeModelIdRef.current === 'ATM';
+        const assembly = buildExplodedAssembly(innerObj, languageRef.current, {
+          forceDisabled: isAtmModel,
+          disabledReason:
+            languageRef.current === 'es'
+              ? 'Este modelo no tiene piezas separadas'
+              : 'This model has no separable parts'
+        });
+        explodedAssemblyRef.current = assembly;
+        setExplodedPieces(assembly.pieces);
+        setActiveExplodedCount(assembly.isDisabled ? 0 : assembly.pieces.length);
       }
 
       // 1 scene unit = 1 real meter
@@ -1727,17 +1819,30 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       // Collapse explosion temporarily so rest grounding & restMatrices stay exact
       if (isExplodedView || explodeFactorRef.current > 0.01) {
+        explodeAnimRef.current = null;
         setAutoExplode(false);
         autoExplodeRef.current = false;
         setExplodeFactor(0);
         explodeFactorRef.current = 0;
+        focusedPieceIdRef.current = null;
+        setFocusedPieceId(null);
         setIsExplodedView(false);
-        applyExplosionToGroup(
-          explodedComponentsRef.current,
-          0,
-          sceneRefs.current.guideLinesGroup,
-          false
-        );
+        if (explodedAssemblyRef.current) {
+          applyExplodedAssembly(
+            explodedAssemblyRef.current,
+            sceneRefs.current.currentMeshGroup,
+            {
+              mode: explodeModeRef.current,
+              axialAxis: explodeAxialAxisRef.current,
+              t: 0,
+              keepAboveFloor: keepAboveFloorRef.current
+            },
+            sceneRefs.current.guideLinesGroup,
+            false,
+            qualityProfileRef.current.tier === 'LOW',
+            hiddenPieceIdsRef.current
+          );
+        }
       }
 
       wrapper.scale.setScalar(nextUnitScale);
@@ -1822,23 +1927,159 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   );
 
   // ============================================================================
-  // MOTOR DE VISTA EXPLOSIONADA (DISASSEMBLY & EXPLODED VIEW VECTOR ENGINE)
+  // MOTOR DE VISTA EXPLOSIONADA (PURO, 5 MODOS, 0–300%, WORLD->LOCAL, FLOOR CLAMP)
   // ============================================================================
-  const applyExplosion = useCallback((factor = explodeFactorRef.current) => {
-    applyExplosionToGroup(
-      explodedComponentsRef.current,
-      factor,
-      sceneRefs.current.guideLinesGroup,
-      showGuideLinesRef.current
-    );
-  }, []);
+  const applyExplosion = useCallback(
+    (
+      factor = explodeFactorRef.current,
+      opts?: {
+        mode?: ExplodeMode;
+        axialAxis?: AxialAxis;
+        keepAboveFloor?: boolean;
+        syncSepUi?: boolean;
+      }
+    ) => {
+      const assembly = explodedAssemblyRef.current;
+      if (!assembly || assembly.isDisabled) return null;
 
-  // Configuración de nodos y vectores para el despiece automático
-  const setupExplodedComponents = useCallback((object: THREE.Object3D) => {
-    const comps = computeExplodedComponents(object, language);
-    explodedComponentsRef.current = comps;
-    setActiveExplodedCount(comps.length);
-  }, [language]);
+      const result = applyExplodedAssembly(
+        assembly,
+        sceneRefs.current.currentMeshGroup,
+        {
+          mode: opts?.mode ?? explodeModeRef.current,
+          axialAxis: opts?.axialAxis ?? explodeAxialAxisRef.current,
+          t: factor,
+          keepAboveFloor: opts?.keepAboveFloor ?? keepAboveFloorRef.current
+        },
+        sceneRefs.current.guideLinesGroup,
+        showGuideLinesRef.current,
+        qualityProfileRef.current.tier === 'LOW',
+        hiddenPieceIdsRef.current
+      );
+      latestSeparationMapRef.current = result.separationMeters;
+      latestExplodedBoxRef.current = result.explodedBox;
+      if (opts?.syncSepUi !== false) {
+        setPieceSeparationMeters(new Map(result.separationMeters));
+      }
+      return result;
+    },
+    []
+  );
+
+  const frameBoxSmooth = useCallback(
+    (box: THREE.Box3, padding = 1.24, durationMs = 800, setFocusMinDist?: number | null) => {
+      const camera = sceneRefs.current.camera;
+      const controls = sceneRefs.current.controls;
+      if (!camera || !controls || box.isEmpty()) return;
+
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      const radius = Math.max(sphere.radius, 0.03);
+
+      const viewDir = camera.position.clone().sub(controls.target);
+      if (viewDir.lengthSq() < 0.0001) {
+        viewDir.set(4.2, 3.0, 5.0);
+      }
+      viewDir.normalize();
+
+      const worldUp =
+        Math.abs(viewDir.y) > 0.99 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+      const right = new THREE.Vector3().crossVectors(worldUp, viewDir).normalize();
+      const up = new THREE.Vector3().crossVectors(viewDir, right).normalize();
+
+      const projWidth =
+        Math.abs(right.x) * size.x + Math.abs(right.y) * size.y + Math.abs(right.z) * size.z;
+      const projHeight =
+        Math.abs(up.x) * size.x + Math.abs(up.y) * size.y + Math.abs(up.z) * size.z;
+      const projDepth =
+        Math.abs(viewDir.x) * size.x + Math.abs(viewDir.y) * size.y + Math.abs(viewDir.z) * size.z;
+
+      const vFov = THREE.MathUtils.degToRad(camera.fov);
+      const aspect = Math.max(camera.aspect || 1, 0.05);
+      const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+
+      const halfHeight = Math.max(projHeight * 0.5, 0.01);
+      const halfWidth = Math.max(projWidth * 0.5, 0.01);
+      const distV = (halfHeight / Math.tan(vFov / 2)) * padding;
+      const distH = (halfWidth / Math.tan(hFov / 2)) * padding;
+      const requiredDist = Math.max(distV, distH) + projDepth * 0.5;
+
+      if (typeof setFocusMinDist === 'number') {
+        if (savedOverviewMinDistRef.current === null) {
+          savedOverviewMinDistRef.current = controls.minDistance;
+        }
+        controls.minDistance = Math.max(setFocusMinDist, 0.03);
+      } else if (savedOverviewMinDistRef.current !== null) {
+        controls.minDistance = savedOverviewMinDistRef.current;
+        savedOverviewMinDistRef.current = null;
+      }
+
+      const nextNear = Math.max(Math.min(radius * 0.015, 0.04), 0.004);
+      const nextFar = Math.max(radius * 90, camera.far, 140);
+      camera.near = nextNear;
+      camera.far = nextFar;
+      camera.updateProjectionMatrix();
+
+      const maxDist = Math.max(controls.maxDistance, requiredDist * 1.8, radius * 20);
+      controls.maxDistance = maxDist;
+
+      const targetDist = Math.min(
+        maxDist * 0.94,
+        Math.max(controls.minDistance * 1.15, requiredDist)
+      );
+      const endCam = center.clone().addScaledVector(viewDir, targetDist);
+
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReduced || durationMs <= 0) {
+        cameraTweenRef.current = null;
+        camera.position.copy(endCam);
+        controls.target.copy(center);
+        controls.update();
+        return;
+      }
+
+      cameraTweenRef.current = {
+        startCam: camera.position.clone(),
+        endCam,
+        startTarget: controls.target.clone(),
+        endTarget: center,
+        startMs: performance.now(),
+        durationMs,
+        easing: 'easeInOutCubic'
+      };
+    },
+    []
+  );
+
+  // Configuración de nodos y vectores para el despiece automático (1 sola copia real, sin clonar)
+  const setupExplodedComponents = useCallback(
+    (object: THREE.Object3D) => {
+      const isAtmModel = !uploadedFileRef.current && activeModelIdRef.current === 'ATM';
+      const assembly = buildExplodedAssembly(object, language, {
+        forceDisabled: isAtmModel,
+        disabledReason:
+          language === 'es'
+            ? 'Este modelo no tiene piezas separadas'
+            : 'This model has no separable parts'
+      });
+      explodedAssemblyRef.current = assembly;
+      setExplodedPieces(assembly.pieces);
+      setActiveExplodedCount(assembly.isDisabled ? 0 : assembly.pieces.length);
+      focusedPieceIdRef.current = null;
+      setFocusedPieceId(null);
+      hiddenPieceIdsRef.current = new Set();
+      setHiddenPieceIds(new Set());
+      latestSeparationMapRef.current = new Map();
+      setPieceSeparationMeters(new Map());
+      latestExplodedBoxRef.current = assembly.assemblyBox.clone();
+      savedOverviewMinDistRef.current = null;
+    },
+    [language]
+  );
 
   // ============================================================================
   // PASO 5: PROCESAMIENTO, CENTRADO Y NORMALIZACIÓN DE ESCALA (THREE.Box3)
@@ -2095,11 +2336,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       // Resetear estado de explosión, rotación y punto de medición pendiente para el nuevo modelo
       pendingPointRef.current = null;
       setPendingMeasurePoint(null);
+      explodeAnimRef.current = null;
       setIsExplodedView(false);
       setExplodeFactor(0);
       explodeFactorRef.current = 0;
       setAutoExplode(false);
       autoExplodeRef.current = false;
+      focusedPieceIdRef.current = null;
+      setFocusedPieceId(null);
+      hiddenPieceIdsRef.current = new Set();
+      setHiddenPieceIds(new Set());
+      savedOverviewMinDistRef.current = null;
       setIsDecomposedStructure(false);
       setAutoRotate(false);
       autoRotateRef.current = false;
@@ -2359,7 +2606,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     let isIntersectionVisible = true;
     let isDocumentHidden = typeof document !== 'undefined' ? document.hidden : false;
     let animId = 0;
-    let autoExplodeAccumulatedMs = 0;
+    // Bucle Principal de Renderizado (60fps target)
     let lastObservedWidth = Math.round(container.clientWidth || width);
     let lastObservedHeight = Math.round(container.clientHeight || height);
     let lastObservedPr = 1;
@@ -2608,7 +2855,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               if (hoveredPartIdRef.current !== null) {
                 hoveredPartIdRef.current = null;
                 setHoveredPartId(null);
-                syncHighlightMaterialsRef.current();
               }
               renderer.domElement.style.cursor = 'grab';
               return;
@@ -2624,7 +2870,6 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
               if (hoveredPartIdRef.current !== hitId) {
                 hoveredPartIdRef.current = hitId;
                 setHoveredPartId(hitId);
-                syncHighlightMaterialsRef.current();
               }
               renderer.domElement.style.cursor = hitId ? 'pointer' : '';
             }
@@ -2710,7 +2955,18 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 .filter((hit) => (hit.object as THREE.Mesh).isMesh);
               if (hits.length > 0) {
                 soundEngine.playClickSound();
-                handleSelectPartRef.current(hits[0].object.uuid, false);
+                const hitMesh = hits[0].object as THREE.Mesh;
+                const assembly = explodedAssemblyRef.current;
+                if (isExplodedViewRef.current && assembly && !assembly.isDisabled) {
+                  const owningPiece = assembly.pieces.find((p) => p.members.includes(hitMesh));
+                  if (owningPiece) {
+                    handleFocusExplodedPieceRef.current(owningPiece.id);
+                  }
+                } else {
+                  handleSelectPartRef.current(hitMesh.uuid, false);
+                }
+              } else if (focusedPieceIdRef.current) {
+                handleOverviewExplodedCameraRef.current();
               } else if (selectedPartIdRef.current) {
                 handleSelectPartRef.current(null, false);
               }
@@ -3016,21 +3272,36 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         sceneRefs.current.currentMeshGroup.rotation.y += 0.005 * (clampedDeltaMs / 16.6667);
       }
 
-      if (autoExplodeRef.current) {
-        autoExplodeAccumulatedMs += clampedDeltaMs;
-        const factor = (Math.sin(autoExplodeAccumulatedMs * 0.0014) + 1) * 0.45;
+      if (autoExplodeRef.current && explodeAnimRef.current) {
+        const anim = explodeAnimRef.current;
+        const progress = Math.min(1, (now - anim.startMs) / Math.max(anim.durationMs, 100));
+        const eased = easeInOutCubic(progress);
+        const factor = anim.startT + (anim.endT - anim.startT) * eased;
         explodeFactorRef.current = factor;
-        applyExplosionRef.current();
-        if (now - lastExplodeUiUpdate >= 100) {
+        applyExplosionRef.current(factor, { syncSepUi: false });
+        if (now - lastExplodeUiUpdate >= 60 || progress >= 1) {
           lastExplodeUiUpdate = now;
-          setExplodeFactor(explodeFactorRef.current);
+          setExplodeFactor(factor);
+          setPieceSeparationMeters(new Map(latestSeparationMapRef.current));
+        }
+        if (progress >= 1) {
+          explodeAnimRef.current = null;
+          autoExplodeRef.current = false;
+          setAutoExplode(false);
+          if (factor <= 0.005) {
+            explodeFactorRef.current = 0;
+            setExplodeFactor(0);
+          }
         }
       }
 
       if (cameraTweenRef.current) {
         const tween = cameraTweenRef.current;
         const tNorm = Math.min(1, (now - tween.startMs) / tween.durationMs);
-        const eased = 1 - Math.pow(1 - tNorm, 3);
+        const eased =
+          tween.easing === 'easeInOutCubic'
+            ? easeInOutCubic(tNorm)
+            : 1 - Math.pow(1 - tNorm, 3);
         camera.position.lerpVectors(tween.startCam, tween.endCam, eased);
         controls.target.lerpVectors(tween.startTarget, tween.endTarget, eased);
         if (tNorm >= 1) {
@@ -3651,6 +3922,12 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       );
     }
 
+    // Preserve active exploded state, animation, focus, and visibility on quality switch.
+    // Re-apply only so CAD guide lines hide cleanly on LOW quality and restore on higher tiers.
+    if (explodedAssemblyRef.current && !explodedAssemblyRef.current.isDisabled && explodeFactorRef.current > 0.01) {
+      applyExplosionRef.current(explodeFactorRef.current, { syncSepUi: false });
+    }
+
     syncMeasureProjectionsRef.current();
     sceneRefs.current.emitMainDebug?.();
   }, [qualityProfile, qualityMode, qualityTier]);
@@ -3816,6 +4093,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         isMeasureModeRef.current = false;
         setIsMeasureMode(false);
         soundEngine.playClickSound();
+      } else if (focusedPieceIdRef.current) {
+        e.stopPropagation();
+        handleOverviewExplodedCameraRef.current();
+        soundEngine.playClickSound();
       }
     };
     window.addEventListener('keydown', handleMeasureEsc, true);
@@ -3892,52 +4173,260 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     syncMeasureProjections();
   }, [visibleMeasurements, pendingMeasurePoint, syncMeasureProjections]);
 
-  // Manejadores para la Vista Explosionada
+  // Manejadores para la Vista Explosionada Profunda
+  const startExplodeAnimation = useCallback((targetT: number, speedOverride?: ExplodeSpeed) => {
+    const startT = explodeFactorRef.current;
+    const spd = speedOverride ?? explodeSpeedRef.current;
+    const deltaRatio = Math.max(0.25, Math.abs(targetT - startT) / EXPLODE_DEFAULT_TARGET_T);
+    const durationMs = Math.max(300, (EXPLODE_ANIM_BASE_MS * deltaRatio) / spd);
+
+    explodeAnimRef.current = {
+      startT,
+      endT: Math.max(0, Math.min(EXPLODE_MAX_T, targetT)),
+      startMs: performance.now(),
+      durationMs
+    };
+    autoExplodeRef.current = true;
+    setAutoExplode(true);
+  }, []);
+
   const handleExplodeSliderChange = (newFactor: number) => {
+    explodeAnimRef.current = null;
     setAutoExplode(false);
     autoExplodeRef.current = false;
-    setExplodeFactor(newFactor);
-    explodeFactorRef.current = newFactor;
-    if (newFactor > 0.01 && !isExplodedView) {
+    const clamped = Math.max(0, Math.min(EXPLODE_MAX_T, newFactor));
+    setExplodeFactor(clamped);
+    explodeFactorRef.current = clamped;
+    if (clamped > 0.01 && !isExplodedView) {
       setIsExplodedView(true);
-    } else if (newFactor <= 0.01 && isExplodedView) {
-      setIsExplodedView(false);
     }
-    applyExplosion(newFactor);
+    applyExplosion(clamped);
   };
 
+  const handleOverviewExplodedCamera = useCallback(() => {
+    focusedPieceIdRef.current = null;
+    setFocusedPieceId(null);
+    syncHighlightMaterials();
+
+    const assembly = explodedAssemblyRef.current;
+    if (assembly && explodeFactorRef.current > 0.01 && latestExplodedBoxRef.current) {
+      frameBoxSmooth(latestExplodedBoxRef.current, 1.24, 750, null);
+    } else if (cachedRestBoxRef.current) {
+      frameBoxSmooth(cachedRestBoxRef.current, 1.18, 750, null);
+    }
+  }, [syncHighlightMaterials, frameBoxSmooth]);
+
+  const handleFocusExplodedPiece = useCallback(
+    (pieceId: string) => {
+      const assembly = explodedAssemblyRef.current;
+      if (!assembly || assembly.isDisabled) return;
+      const piece = assembly.pieces.find((p) => p.id === pieceId);
+      if (!piece) return;
+
+      soundEngine.playClickSound();
+      // If hidden, automatically reveal so the user can inspect it
+      if (hiddenPieceIdsRef.current.has(pieceId)) {
+        const nextHidden = new Set(hiddenPieceIdsRef.current);
+        nextHidden.delete(pieceId);
+        hiddenPieceIdsRef.current = nextHidden;
+        setHiddenPieceIds(nextHidden);
+        piece.members.forEach((m) => {
+          m.visible = true;
+        });
+      }
+
+      focusedPieceIdRef.current = pieceId;
+      setFocusedPieceId(pieceId);
+      syncHighlightMaterials();
+
+      // Compute CURRENT world Box3 of the piece (exploded or assembled)
+      const currentBox = new THREE.Box3();
+      for (const m of piece.members) {
+        m.updateMatrixWorld(true);
+        currentBox.expandByObject(m);
+      }
+      if (currentBox.isEmpty()) {
+        currentBox.copy(piece.restWorldBox);
+      }
+
+      const sphere = currentBox.getBoundingSphere(new THREE.Sphere());
+      const focusMinDist = Math.max(sphere.radius * 0.8, 0.03);
+      frameBoxSmooth(currentBox, 1.5, 800, focusMinDist);
+    },
+    [syncHighlightMaterials, frameBoxSmooth]
+  );
+
+  const handleStepExplodedFocus = useCallback(
+    (dir: -1 | 1) => {
+      const assembly = explodedAssemblyRef.current;
+      if (!assembly || assembly.pieces.length === 0) return;
+      const curIdx = focusedPieceIdRef.current
+        ? assembly.pieces.findIndex((p) => p.id === focusedPieceIdRef.current)
+        : -1;
+      const nextIdx =
+        curIdx < 0
+          ? dir === 1
+            ? 0
+            : assembly.pieces.length - 1
+          : (curIdx + dir + assembly.pieces.length) % assembly.pieces.length;
+      handleFocusExplodedPiece(assembly.pieces[nextIdx].id);
+    },
+    [handleFocusExplodedPiece]
+  );
+
+  const handleTogglePieceVisibility = useCallback(
+    (pieceId: string) => {
+      const assembly = explodedAssemblyRef.current;
+      if (!assembly) return;
+      const piece = assembly.pieces.find((p) => p.id === pieceId);
+      if (!piece) return;
+
+      soundEngine.playClickSound();
+      const next = new Set(hiddenPieceIdsRef.current);
+      const willHide = !next.has(pieceId);
+      if (willHide) next.add(pieceId);
+      else next.delete(pieceId);
+      hiddenPieceIdsRef.current = next;
+      setHiddenPieceIds(next);
+
+      piece.members.forEach((m) => {
+        m.visible = !willHide;
+      });
+      if (willHide && focusedPieceIdRef.current === pieceId) {
+        handleOverviewExplodedCamera();
+      } else {
+        applyExplosion(explodeFactorRef.current, { syncSepUi: false });
+      }
+    },
+    [applyExplosion, handleOverviewExplodedCamera]
+  );
+
+  const handleExplodeModeChange = useCallback(
+    (nextMode: ExplodeMode) => {
+      soundEngine.playClickSound();
+      explodeModeRef.current = nextMode;
+      setExplodeMode(nextMode);
+      const applied = applyExplosion(explodeFactorRef.current, { mode: nextMode });
+      if (applied && explodeFactorRef.current > 0.05 && !focusedPieceIdRef.current) {
+        frameBoxSmooth(applied.explodedBox, 1.24, 650, null);
+      }
+    },
+    [applyExplosion, frameBoxSmooth]
+  );
+
+  const handleExplodeAxialAxisChange = useCallback(
+    (nextAxis: AxialAxis) => {
+      soundEngine.playClickSound();
+      explodeAxialAxisRef.current = nextAxis;
+      setExplodeAxialAxis(nextAxis);
+      const applied = applyExplosion(explodeFactorRef.current, { axialAxis: nextAxis });
+      if (applied && explodeFactorRef.current > 0.05 && !focusedPieceIdRef.current) {
+        frameBoxSmooth(applied.explodedBox, 1.24, 650, null);
+      }
+    },
+    [applyExplosion, frameBoxSmooth]
+  );
+
+  const handleToggleKeepAboveFloor = useCallback(() => {
+    soundEngine.playClickSound();
+    const next = !keepAboveFloorRef.current;
+    keepAboveFloorRef.current = next;
+    setKeepAboveFloor(next);
+    const applied = applyExplosion(explodeFactorRef.current, { keepAboveFloor: next });
+    if (applied && explodeFactorRef.current > 0.05 && !focusedPieceIdRef.current) {
+      frameBoxSmooth(applied.explodedBox, 1.24, 650, null);
+    }
+  }, [applyExplosion, frameBoxSmooth]);
+
+  const handleAssembleExploded = useCallback(() => {
+    soundEngine.playClickSound();
+    focusedPieceIdRef.current = null;
+    setFocusedPieceId(null);
+    syncHighlightMaterials();
+    startExplodeAnimation(0);
+    if (cachedRestBoxRef.current) {
+      frameBoxSmooth(cachedRestBoxRef.current, 1.18, 900, null);
+    }
+  }, [syncHighlightMaterials, startExplodeAnimation, frameBoxSmooth]);
+
   const handleToggleExplodedView = () => {
-    if (activeExplodedCount < 2) return;
+    const assembly = explodedAssemblyRef.current;
+    if (!assembly || assembly.isDisabled || activeExplodedCount < 2) return;
 
     const next = !isExplodedView;
     setIsExplodedView(next);
     soundEngine.playPillarSwitchSound();
 
     if (next) {
-      const defaultFactor = 0.75;
-      setExplodeFactor(defaultFactor);
-      explodeFactorRef.current = defaultFactor;
-      applyExplosion(defaultFactor);
+      setIsExplodedPanelCollapsed(false);
+      const targetT = EXPLODE_DEFAULT_TARGET_T;
+      // Preview target bounds to smoothly reframe camera while exploding
+      const targetComputed = computeExplosionOffsets(assembly, {
+        mode: explodeModeRef.current,
+        axialAxis: explodeAxialAxisRef.current,
+        t: targetT,
+        keepAboveFloor: keepAboveFloorRef.current
+      });
+      startExplodeAnimation(targetT);
+      frameBoxSmooth(targetComputed.explodedBox, 1.26, 950, null);
     } else {
+      explodeAnimRef.current = null;
       setAutoExplode(false);
       autoExplodeRef.current = false;
+      focusedPieceIdRef.current = null;
+      setFocusedPieceId(null);
+      // Reveal any hidden pieces upon exiting exploded view
+      if (hiddenPieceIdsRef.current.size > 0) {
+        assembly.pieces.forEach((p) => p.members.forEach((m) => (m.visible = true)));
+        hiddenPieceIdsRef.current = new Set();
+        setHiddenPieceIds(new Set());
+      }
       setExplodeFactor(0);
       explodeFactorRef.current = 0;
       applyExplosion(0);
+      syncHighlightMaterials();
+      if (cachedRestBoxRef.current) {
+        frameBoxSmooth(cachedRestBoxRef.current, 1.18, 750, null);
+      }
     }
   };
 
   const handleToggleAutoExplode = () => {
-    const next = !autoExplode;
-    setAutoExplode(next);
-    autoExplodeRef.current = next;
     soundEngine.playClickSound();
-    if (next && !isExplodedView) {
-      setIsExplodedView(true);
-    } else if (!next) {
-      setExplodeFactor(explodeFactorRef.current);
+    if (autoExplodeRef.current) {
+      explodeAnimRef.current = null;
+      setAutoExplode(false);
+      autoExplodeRef.current = false;
+    } else {
+      if (!isExplodedView) setIsExplodedView(true);
+      const cur = explodeFactorRef.current;
+      const targetT = cur >= EXPLODE_DEFAULT_TARGET_T - 0.05 ? 0 : EXPLODE_DEFAULT_TARGET_T;
+      startExplodeAnimation(targetT);
+      const assembly = explodedAssemblyRef.current;
+      if (assembly && targetT > 0) {
+        const preview = computeExplosionOffsets(assembly, {
+          mode: explodeModeRef.current,
+          axialAxis: explodeAxialAxisRef.current,
+          t: targetT,
+          keepAboveFloor: keepAboveFloorRef.current
+        });
+        if (!focusedPieceIdRef.current) {
+          frameBoxSmooth(preview.explodedBox, 1.26, 950, null);
+        }
+      } else if (cachedRestBoxRef.current && !focusedPieceIdRef.current) {
+        frameBoxSmooth(cachedRestBoxRef.current, 1.18, 900, null);
+      }
     }
   };
+
+  const handleExplodeSpeedChange = (nextSpeed: ExplodeSpeed) => {
+    soundEngine.playClickSound();
+    explodeSpeedRef.current = nextSpeed;
+    setExplodeSpeed(nextSpeed);
+  };
+
+  handleFocusExplodedPieceRef.current = handleFocusExplodedPiece;
+  handleOverviewExplodedCameraRef.current = handleOverviewExplodedCamera;
 
   const handleToggleApartmentDecomposed = (decomposed: boolean) => {
     setIsDecomposedStructure(decomposed);
@@ -3971,9 +4460,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         setIsCustomUpload(false);
         extractInspectedParts(compositeGroup, 'FUSION_CORE', false);
         setIsExplodedView(true);
-        setExplodeFactor(0.75);
-        explodeFactorRef.current = 0.75;
-        applyExplosion(0.75);
+        setExplodeFactor(EXPLODE_DEFAULT_TARGET_T);
+        explodeFactorRef.current = EXPLODE_DEFAULT_TARGET_T;
+        applyExplosion(EXPLODE_DEFAULT_TARGET_T);
       } else {
         loadBlenderGlbModel('FUSION_CORE', isWireframe);
         setIsExplodedView(false);
@@ -4015,9 +4504,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         setIsCustomUpload(false);
         extractInspectedParts(compositeGroup, 'TERMINAL', false);
         setIsExplodedView(true);
-        setExplodeFactor(0.75);
-        explodeFactorRef.current = 0.75;
-        applyExplosion(0.75);
+        setExplodeFactor(EXPLODE_DEFAULT_TARGET_T);
+        explodeFactorRef.current = EXPLODE_DEFAULT_TARGET_T;
+        applyExplosion(EXPLODE_DEFAULT_TARGET_T);
       } else {
         loadBlenderGlbModel('TERMINAL', isWireframe);
       }
@@ -4720,6 +5209,14 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     if (showHumanComparison) activeVisualReferences.push('human');
     if (showSkyscraperComparison) activeVisualReferences.push('skyscraper');
 
+    const focusedPieceObj =
+      focusedPieceId && explodedAssemblyRef.current
+        ? explodedAssemblyRef.current.pieces.find((p) => p.id === focusedPieceId) ?? null
+        : null;
+    const focusedSepMeters = focusedPieceObj
+      ? latestSeparationMapRef.current.get(focusedPieceObj.id) ?? 0
+      : null;
+
     setActiveReport({
       assetName,
       modelId: activeModelId,
@@ -4737,7 +5234,17 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       validatorMessages: validationState.report?.issues.messages ?? [],
       measurements: visibleMeasurements,
       screenshotDataUrl,
-      shareUrl: buildShareUrl()
+      shareUrl: buildShareUrl(),
+      explodedContext: isExplodedView
+        ? {
+            active: true,
+            mode: explodeMode,
+            axialAxis: explodeMode === 'axial' ? explodeAxialAxis : undefined,
+            percent: Math.round(explodeFactor * 100),
+            focusedPieceName: focusedPieceObj?.name ?? null,
+            focusedSeparationMeters: focusedSepMeters
+          }
+        : null
     });
   };
 
@@ -5852,124 +6359,52 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                 </div>
               )}
 
-              {/* Desktop Floating Bottom Contextual Strip for Exploded View & Measure Actions */}
+              {/* Deep Exploded View Floating Collapsible Panel (Desktop Side Card / Mobile Bottom Sheet) */}
+              {!isStudioChromeHidden && isExplodedView && explodedPieces.length >= 2 && (
+                <ExplodedViewPanel
+                  language={language}
+                  unitSystem={unitSystem}
+                  pieces={explodedPieces}
+                  mode={explodeMode}
+                  axialAxis={explodeAxialAxis}
+                  explodeT={explodeFactor}
+                  isPlaying={autoExplode}
+                  speed={explodeSpeed}
+                  keepAboveFloor={keepAboveFloor}
+                  showGuideLines={showGuideLines}
+                  isLowQuality={qualityTier === 'LOW'}
+                  focusedPieceId={focusedPieceId}
+                  hiddenPieceIds={hiddenPieceIds}
+                  separationMeters={pieceSeparationMeters}
+                  isCollapsed={isExplodedPanelCollapsed}
+                  onModeChange={handleExplodeModeChange}
+                  onAxialAxisChange={handleExplodeAxialAxisChange}
+                  onExplodeTChange={handleExplodeSliderChange}
+                  onTogglePlay={handleToggleAutoExplode}
+                  onSpeedChange={handleExplodeSpeedChange}
+                  onAssemble={handleAssembleExploded}
+                  onToggleKeepAboveFloor={handleToggleKeepAboveFloor}
+                  onToggleGuideLines={() => setShowGuideLines((prev) => !prev)}
+                  onFocusPiece={handleFocusExplodedPiece}
+                  onStepFocus={handleStepExplodedFocus}
+                  onTogglePieceVisibility={handleTogglePieceVisibility}
+                  onOverviewCamera={handleOverviewExplodedCamera}
+                  onToggleCollapse={() => setIsExplodedPanelCollapsed((prev) => !prev)}
+                  onCloseExplodedView={handleToggleExplodedView}
+                />
+              )}
+
+              {/* Desktop Floating Bottom Contextual Strip for Measure Actions */}
               {!isExpanded &&
                 !isStudioChromeHidden &&
-                (isExplodedView || Boolean(pendingMeasurePoint) || visibleMeasurements.length > 0) && (
+                (Boolean(pendingMeasurePoint) || visibleMeasurements.length > 0) && (
                   <div
                     data-canvas-ui="true"
                     onPointerDown={(e) => e.stopPropagation()}
-                    className="studio-full-dock absolute bottom-3 left-3 z-20 max-w-[calc(100%-17.5rem)] items-center gap-2 flex-wrap pointer-events-auto"
+                    className={`studio-full-dock absolute bottom-3 ${
+                      isExplodedView ? 'left-[332px]' : 'left-3'
+                    } z-20 max-w-[calc(100%-22rem)] items-center gap-2 flex-wrap pointer-events-auto`}
                   >
-                    {isExplodedView && (
-                      <div className="min-h-[40px] flex items-center gap-2 bg-[#0e1b24]/92 backdrop-blur-md px-2.5 py-1 rounded-lg border border-[#F57E00]/55 shadow-xl flex-wrap">
-                        <span className="font-mono-telemetry text-[11px] text-[#F57E00] font-bold min-w-[34px] tabular-nums">
-                          {Math.round(explodeFactor * 100)}%
-                        </span>
-                        <input
-                          type="range"
-                          min="0"
-                          max="1"
-                          step="0.01"
-                          value={explodeFactor}
-                          aria-label={t.inspectionBay.explosionDistance}
-                          onChange={(e) => handleExplodeSliderChange(parseFloat(e.target.value))}
-                          className="viewer-focus-ring w-20 sm:w-28 touch-none accent-[#F57E00] cursor-pointer"
-                          title={
-                            language === 'es'
-                              ? 'Ajustar distancia de despiece'
-                              : 'Adjust explosion distance'
-                          }
-                        />
-
-                        <button
-                          type="button"
-                          onClick={handleToggleAutoExplode}
-                          aria-pressed={autoExplode}
-                          aria-label={
-                            language === 'es'
-                              ? 'Ciclo automático de ensamblaje'
-                              : 'Auto assembly cycle'
-                          }
-                          className={`viewer-focus-ring min-h-[32px] px-2 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
-                            autoExplode
-                              ? 'bg-[#F57E00] text-black font-bold border-[#F57E00]'
-                              : 'bg-[#244156] text-slate-300 border-[#99EEFF]/25 hover:border-[#99EEFF]'
-                          }`}
-                          title={
-                            language === 'es'
-                              ? 'Ciclo continuo de ensamblaje'
-                              : 'Auto cycle assembly'
-                          }
-                        >
-                          {autoExplode ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                          <span>AUTO</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => setShowGuideLines(!showGuideLines)}
-                          aria-pressed={showGuideLines}
-                          aria-label={
-                            language === 'es'
-                              ? 'Líneas vectoriales de anclaje CAD'
-                              : 'CAD anchor guide lines'
-                          }
-                          className={`viewer-focus-ring min-h-[32px] px-2 py-1 rounded text-[10px] font-mono-telemetry border transition-all duration-150 cursor-pointer ${
-                            showGuideLines
-                              ? 'bg-[#F57E00] text-black font-bold border-[#F57E00]'
-                              : 'bg-[#244156]/60 text-slate-300 border-[#99EEFF]/20 hover:border-[#99EEFF]'
-                          }`}
-                          title={
-                            language === 'es'
-                              ? 'Líneas vectoriales de anclaje CAD'
-                              : 'CAD guide lines'
-                          }
-                        >
-                          CAD
-                        </button>
-
-                        {(activeModelId === 'FUSION_CORE' || activeModelId === 'TERMINAL') && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (activeModelId === 'FUSION_CORE') {
-                                handleToggleApartmentDecomposed(!isDecomposedStructure);
-                              } else {
-                                handleTogglePhoneDecomposed(!isDecomposedStructure);
-                              }
-                            }}
-                            aria-pressed={isDecomposedStructure}
-                            aria-label={
-                              language === 'es'
-                                ? 'Alternar entre GLB original y despiece multicapa'
-                                : 'Toggle original GLB and multi-layer structure'
-                            }
-                            className={`viewer-focus-ring min-h-[32px] px-2 py-1 rounded text-[10px] font-mono-telemetry border flex items-center gap-1 transition-all duration-150 cursor-pointer ${
-                              isDecomposedStructure
-                                ? 'bg-[#F57E00] text-black font-bold border-[#F57E00]'
-                                : 'bg-[#244156] text-slate-300 border-[#99EEFF]/30 hover:border-[#99EEFF]'
-                            }`}
-                            title={
-                              language === 'es'
-                                ? 'Alternar entre GLB original y despiece multicapa'
-                                : 'Toggle multi-layer decomposed structure'
-                            }
-                          >
-                            <Boxes className="w-3 h-3" />
-                            <span>
-                              {isDecomposedStructure
-                                ? language === 'es'
-                                  ? 'MODO CAPAS'
-                                  : 'LAYERS MODE'
-                                : language === 'es'
-                                  ? 'GLB ORIGINAL'
-                                  : 'ORIGINAL GLB'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                    )}
 
                     {pendingMeasurePoint && (
                       <button
@@ -6709,6 +7144,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
                     }}
                     aria-disabled={activeExplodedCount < 2}
                     aria-pressed={isExplodedView}
+                    title={
+                      activeExplodedCount < 2
+                        ? language === 'es'
+                          ? 'Este modelo no tiene piezas separadas'
+                          : 'This model has no separable parts'
+                        : language === 'es'
+                          ? 'Vista explosionada'
+                          : 'Exploded view'
+                    }
                     className={`viewer-focus-ring min-h-[42px] min-w-[40px] flex-1 max-w-[68px] sm:max-w-[116px] px-1 sm:px-2.5 py-1 rounded border flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-colors duration-150 cursor-pointer ${
                       activeExplodedCount < 2
                         ? 'bg-[#244156]/45 text-slate-500 border-slate-600/40'

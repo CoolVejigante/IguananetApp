@@ -698,21 +698,21 @@ export const StudioInspectorPanel: React.FC<StudioInspectorPanelProps> = ({
               {activeExplodedCount < 2 ? (
                 <p className="text-[11px] font-mono-telemetry text-slate-400">
                   {language === 'es'
-                    ? 'Este modelo es de una sola malla unificada. Prueba Teléfono Inteligente, Robot Y2K, Microondas, Apartamento, Garita o Fuente para explorar despiece.'
-                    : 'This model uses a single unified mesh. Try Smartphone, Y2K Robot, Microwave, Apartment, Sentry Box, or Fountain to explore exploded views.'}
+                    ? 'Este modelo no tiene piezas separadas. Prueba Teléfono Inteligente, Robot Y2K, Microondas, Apartamento, Garita o Fuente para explorar despiece.'
+                    : 'This model has no separable parts. Try Smartphone, Y2K Robot, Microwave, Apartment, Sentry Box, or Fountain to explore exploded views.'}
                 </p>
               ) : (
                 <div className="space-y-2.5 pt-1">
                   <div className="flex items-center justify-between font-mono-telemetry text-[11px]">
                     <span className="text-slate-300">{t.inspectionBay.explosionDistance}</span>
-                    <span className="text-[#99EEFF] font-bold">
-                      {Math.round(explodeFactor * 100)}%
+                    <span className="text-[#99EEFF] font-bold tabular-nums">
+                      {Math.round(explodeFactor * 100)}% / 300%
                     </span>
                   </div>
                   <input
                     type="range"
                     min="0"
-                    max="1"
+                    max="3"
                     step="0.01"
                     value={explodeFactor}
                     aria-label={t.inspectionBay.explosionDistance}
