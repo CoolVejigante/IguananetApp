@@ -153,29 +153,50 @@ function fallbackDirection(index: number, total: number): THREE.Vector3 {
 
 /**
  * Ensures pieces with nearly identical unit radial directions spread cleanly instead of stacking.
+ * Uses deterministic iterative angular repulsion on the unit sphere.
  */
 function stabilizeRadialDirections(rawDirs: THREE.Vector3[]): THREE.Vector3[] {
-  const out = rawDirs.map((d) => d.clone());
-  for (let i = 0; i < out.length; i++) {
-    if (out[i].lengthSq() < 1e-6) {
-      out[i].set(0, 1, 0);
-    } else {
-      out[i].normalize();
+  const n = rawDirs.length;
+  const out = rawDirs.map((d, i) => {
+    const v = d.clone();
+    if (v.lengthSq() < 1e-6) {
+      return fallbackDirection(i, n);
     }
-  }
+    return v.normalize();
+  });
 
-  for (let i = 0; i < out.length; i++) {
-    for (let j = i + 1; j < out.length; j++) {
-      if (out[i].dot(out[j]) > 0.96) {
-        const angle = j * 2.399963229728653;
-        const nudge = new THREE.Vector3(
-          Math.cos(angle) * 0.32,
-          0.18 * (j % 2 === 0 ? 1 : -1),
-          Math.sin(angle) * 0.32
-        );
-        out[j].add(nudge).normalize();
+  if (n <= 1) return out;
+
+  const minAngle = Math.min(0.72, Math.max(0.36, 1.95 / Math.sqrt(n)));
+  const minDot = Math.cos(minAngle);
+  const perp = new THREE.Vector3();
+  const upRef = new THREE.Vector3(0, 1, 0);
+  const sideRef = new THREE.Vector3(1, 0, 0);
+
+  for (let pass = 0; pass < 10; pass++) {
+    let adjusted = false;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const dot = out[i].dot(out[j]);
+        if (dot > minDot) {
+          adjusted = true;
+          perp.subVectors(out[j], out[i]);
+          if (perp.lengthSq() < 1e-6) {
+            const ref = Math.abs(out[i].dot(upRef)) < 0.85 ? upRef : sideRef;
+            perp.crossVectors(out[i], ref);
+            if (perp.lengthSq() < 1e-6) {
+              const ang = (j + pass * 0.37) * 2.399963229728653;
+              perp.set(Math.cos(ang), 0.25, Math.sin(ang));
+            }
+          }
+          perp.normalize();
+          const strength = Math.min(0.28, (dot - minDot) * 0.85 + 0.06);
+          out[i].addScaledVector(perp, -strength).normalize();
+          out[j].addScaledVector(perp, strength).normalize();
+        }
       }
     }
+    if (!adjusted) break;
   }
   return out;
 }
@@ -298,7 +319,7 @@ export function buildExplodedAssembly(
       standaloneSet.add(entry.mesh);
     }
 
-    const sectorMap = new Map<string, typeof meshEntries>();
+    const microEntries = meshEntries.filter((e) => !standaloneSet.has(e.mesh));
     for (const entry of meshEntries) {
       if (standaloneSet.has(entry.mesh)) {
         buckets.push({
@@ -307,18 +328,89 @@ export function buildExplodedAssembly(
           groupKey: entry.parentKey,
           materialKey: entry.matKey
         });
-      } else {
-        const dx = entry.center.x >= assemblyCenter.x ? 'R' : 'L';
-        const dy = entry.center.y >= assemblyCenter.y ? 'U' : 'D';
-        const dz = entry.center.z >= assemblyCenter.z ? 'F' : 'B';
-        const key = `${entry.parentKey}|${dx}${dy}${dz}`;
-        const list = sectorMap.get(key) ?? [];
-        list.push(entry);
-        sectorMap.set(key, list);
       }
     }
 
+    // Group micro-meshes by parent first so co-planar button strips (e.g. microwave keypad)
+    // collapse into 2–4 clean non-overlapping banks instead of 8 crowded octants.
+    const byParent = new Map<string, typeof meshEntries>();
+    for (const entry of microEntries) {
+      const list = byParent.get(entry.parentKey) ?? [];
+      list.push(entry);
+      byParent.set(entry.parentKey, list);
+    }
+
+    const sectorMap = new Map<string, typeof meshEntries>();
+    byParent.forEach((entries, parentKey) => {
+      if (entries.length <= 2) {
+        entries.forEach((e) => {
+          buckets.push({
+            name: formatReadablePieceName(e.mesh.name, e.idx, language),
+            meshes: [e.mesh],
+            groupKey: e.parentKey,
+            materialKey: e.matKey
+          });
+        });
+        return;
+      }
+
+      const minP = new THREE.Vector3(Infinity, Infinity, Infinity);
+      const maxP = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+      const avg = new THREE.Vector3();
+      for (const e of entries) {
+        minP.min(e.center);
+        maxP.max(e.center);
+        avg.add(e.center);
+      }
+      avg.divideScalar(entries.length);
+      const span = maxP.clone().sub(minP);
+      const maxSpan = Math.max(span.x, span.y, span.z, 1e-4);
+
+      // Co-planar cluster if one axis accounts for < 18% of spread
+      const isCoplanar =
+        span.x / maxSpan < 0.18 || span.y / maxSpan < 0.18 || span.z / maxSpan < 0.18;
+
+      if (isCoplanar) {
+        const dominantAxis: 'x' | 'y' | 'z' =
+          span.x >= span.y && span.x >= span.z ? 'x' : span.y >= span.z ? 'y' : 'z';
+        for (const e of entries) {
+          const halfCode =
+            dominantAxis === 'x'
+              ? e.center.x >= avg.x
+                ? 'BANK_R'
+                : 'BANK_L'
+              : dominantAxis === 'y'
+                ? e.center.y >= avg.y
+                  ? 'BANK_U'
+                  : 'BANK_D'
+                : e.center.z >= avg.z
+                  ? 'BANK_F'
+                  : 'BANK_B';
+          const key = `${parentKey}|${halfCode}`;
+          const list = sectorMap.get(key) ?? [];
+          list.push(e);
+          sectorMap.set(key, list);
+        }
+      } else {
+        for (const e of entries) {
+          const dx = e.center.x >= assemblyCenter.x ? 'R' : 'L';
+          const dy = e.center.y >= assemblyCenter.y ? 'U' : 'D';
+          const dz = e.center.z >= assemblyCenter.z ? 'F' : 'B';
+          const key = `${parentKey}|${dx}${dy}${dz}`;
+          const list = sectorMap.get(key) ?? [];
+          list.push(e);
+          sectorMap.set(key, list);
+        }
+      }
+    });
+
     const sectorNames: Record<string, { es: string; en: string }> = {
+      BANK_L: { es: 'Panel de Controles Izq.', en: 'Left Control Bank' },
+      BANK_R: { es: 'Panel de Controles Der.', en: 'Right Control Bank' },
+      BANK_U: { es: 'Panel de Controles Sup.', en: 'Upper Control Bank' },
+      BANK_D: { es: 'Panel de Controles Inf.', en: 'Lower Control Bank' },
+      BANK_F: { es: 'Panel de Controles Frontal', en: 'Front Control Bank' },
+      BANK_B: { es: 'Panel de Controles Trasero', en: 'Rear Control Bank' },
       RUF: { es: 'Subconjunto Sup. Der. Frontal', en: 'Upper Right Front Cluster' },
       RUB: { es: 'Subconjunto Sup. Der. Trasero', en: 'Upper Right Rear Cluster' },
       LUF: { es: 'Subconjunto Sup. Izq. Frontal', en: 'Upper Left Front Cluster' },
@@ -472,13 +564,156 @@ export function computeExplosionOffsets(
     const rankMap = new Map<string, number>();
     ranked.forEach((p, idx) => rankMap.set(p.id, idx));
 
-    for (const p of pieces) {
+    const radialOffArr: THREE.Vector3[] = pieces.map((p) => {
       const rank = rankMap.get(p.id) ?? 0;
       const rankNorm = n > 1 ? rank / (n - 1) : 0.5;
-      // k ranges ~0.62 to ~1.28 so at 200% pieces spread ~1.2R to ~2.6R clearly apart
-      const k = 0.62 + rankNorm * 0.66;
-      const offset = p.radialDirection.clone().multiplyScalar(t * k * R);
-      worldOffsets.set(p.id, offset);
+      // Wider shell spread: k ranges ~0.68 to ~1.58 so concentric pieces & large slabs clear out
+      const k = 0.68 + rankNorm * 0.9;
+      const dir = p.radialDirection.clone();
+      // Gently bias downward vectors into the visible upper hemisphere when floor clamp is active
+      if (keepAboveFloor && dir.y < -0.08) {
+        dir.y = Math.abs(dir.y) * 0.45;
+        if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+        else dir.normalize();
+      }
+      return dir.multiplyScalar(t * k * R);
+    });
+
+    // Deterministic pairwise AABB overlap-clearance solver (smoothly ramped from t=0)
+    // Eliminates interlocking on concentric fountains and nested appliance bezels/buttons.
+    const overlapRamp = Math.min(1, t / 0.35);
+    if (n > 1 && overlapRamp > 1e-4) {
+      const pad = Math.min(t, 2.0) * R * 0.065;
+      const boxA = new THREE.Box3();
+      const boxB = new THREE.Box3();
+      const centerA = new THREE.Vector3();
+      const centerB = new THREE.Vector3();
+      const volumes = pieces.map((p) => {
+        const s = p.restSizeMeters;
+        return Math.max(s.x * s.y * s.z, 1e-4);
+      });
+      const horizTol = R * 0.14;
+
+      const resolvePairwise = (upwardOnly: boolean, passes: number) => {
+        for (let pass = 0; pass < passes; pass++) {
+          let moved = false;
+          for (let i = 0; i < n; i++) {
+            const pA = pieces[i];
+            const offA = radialOffArr[i];
+            boxA.copy(pA.restWorldBox).translate(offA);
+            boxA.min.x -= pad;
+            boxA.min.y -= pad;
+            boxA.min.z -= pad;
+            boxA.max.x += pad;
+            boxA.max.y += pad;
+            boxA.max.z += pad;
+
+            for (let j = i + 1; j < n; j++) {
+              const pB = pieces[j];
+              const offB = radialOffArr[j];
+              boxB.copy(pB.restWorldBox).translate(offB);
+
+              const ox = Math.min(boxA.max.x, boxB.max.x) - Math.max(boxA.min.x, boxB.min.x);
+              const oy = Math.min(boxA.max.y, boxB.max.y) - Math.max(boxA.min.y, boxB.min.y);
+              const oz = Math.min(boxA.max.z, boxB.max.z) - Math.max(boxA.min.z, boxB.min.z);
+
+              if (ox <= 0 || oy <= 0 || oz <= 0) continue;
+              moved = true;
+
+              boxA.getCenter(centerA);
+              boxB.getCenter(centerB);
+
+              if (upwardOnly) {
+                // Lift the piece that originally sits higher (or smaller if tied) strictly +Y
+                // so its bottom clears the other piece's top (+ pad) in a single clean step.
+                const bIsUpper =
+                  Math.abs(pB.restWorldCenter.y - pA.restWorldCenter.y) > 1e-4
+                    ? pB.restWorldCenter.y > pA.restWorldCenter.y
+                    : volumes[j] < volumes[i] || (volumes[j] === volumes[i] && j > i);
+                if (bIsUpper) {
+                  const liftB = Math.max(0, boxA.max.y - boxB.min.y);
+                  offB.y += liftB * overlapRamp;
+                } else {
+                  const liftA = Math.max(0, boxB.max.y - boxA.min.y);
+                  offA.y += liftA * overlapRamp;
+                  boxA.copy(pA.restWorldBox).translate(offA);
+                  boxA.min.x -= pad;
+                  boxA.min.y -= pad;
+                  boxA.min.z -= pad;
+                  boxA.max.x += pad;
+                  boxA.max.y += pad;
+                  boxA.max.z += pad;
+                }
+                continue;
+              }
+
+              // Heavier (larger) piece moves slightly less so base anchors stay composed
+              const wA = 1 / Math.sqrt(Math.max(volumes[i], 1e-3));
+              const wB = 1 / Math.sqrt(Math.max(volumes[j], 1e-3));
+              const sumW = wA + wB;
+              const shareA = Math.min(0.75, Math.max(0.25, wA / sumW));
+              const shareB = 1 - shareA;
+
+              // Detect concentric vertically stacked slabs/discs/jets
+              const horizDist = Math.hypot(
+                pB.restWorldCenter.x - pA.restWorldCenter.x,
+                pB.restWorldCenter.z - pA.restWorldCenter.z
+              );
+              const isStacked = horizDist < horizTol;
+
+              let axis: 'x' | 'y' | 'z';
+              if (isStacked || (oy <= ox * 1.15 && oy <= oz * 1.15)) {
+                axis = 'y';
+              } else if (ox <= oz) {
+                axis = 'x';
+              } else {
+                axis = 'z';
+              }
+
+              let sign =
+                Math.abs(centerB[axis] - centerA[axis]) > 1e-4
+                  ? centerB[axis] >= centerA[axis]
+                    ? 1
+                    : -1
+                  : Math.abs(pB.restWorldCenter[axis] - pA.restWorldCenter[axis]) > 1e-4
+                    ? pB.restWorldCenter[axis] >= pA.restWorldCenter[axis]
+                      ? 1
+                      : -1
+                    : j > i
+                      ? 1
+                      : -1;
+
+              const overlapAmt = (axis === 'x' ? ox : axis === 'y' ? oy : oz) * overlapRamp;
+              offA[axis] -= sign * overlapAmt * shareA;
+              offB[axis] += sign * overlapAmt * shareB;
+
+              // Update boxA immediately for subsequent pairs in this pass
+              boxA.copy(pA.restWorldBox).translate(offA);
+              boxA.min.x -= pad;
+              boxA.min.y -= pad;
+              boxA.min.z -= pad;
+              boxA.max.x += pad;
+              boxA.max.y += pad;
+              boxA.max.z += pad;
+            }
+          }
+          if (!moved) break;
+        }
+      };
+
+      resolvePairwise(false, 20);
+      if (keepAboveFloor) {
+        for (let i = 0; i < n; i++) {
+          const shiftedMinY = pieces[i].restWorldBox.min.y + radialOffArr[i].y;
+          if (shiftedMinY < 0) radialOffArr[i].y += -shiftedMinY;
+        }
+        // Final floor-safe upward-only clearance pass so floor clamping never re-intersects low discs
+        resolvePairwise(true, 16);
+      }
+    }
+
+    for (let i = 0; i < n; i++) {
+      worldOffsets.set(pieces[i].id, radialOffArr[i]);
     }
   } else if (mode === 'axial') {
     const axisVec =
@@ -656,6 +891,23 @@ export function computeExplosionOffsets(
 }
 
 /**
+ * Removes and disposes all CAD guide lines from the guide lines group.
+ * Call this unconditionally when switching models, collapsing, or disabling exploded view.
+ */
+export function clearGuideLinesGroup(linesGroup: THREE.Group | null): void {
+  if (!linesGroup) return;
+  while (linesGroup.children.length > 0) {
+    const child = linesGroup.children[0] as THREE.LineSegments;
+    if (child.geometry) child.geometry.dispose();
+    if (child.material) {
+      if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+      else child.material.dispose();
+    }
+    linesGroup.remove(child);
+  }
+}
+
+/**
  * Applies precomputed world-space offsets to the real scene meshes in ascending depth order,
  * converting each world target via parent.worldToLocal so nested GLBs NEVER drag their children.
  */
@@ -669,7 +921,10 @@ export function applyExplodedAssembly(
   hiddenPieceIds?: Set<string>
 ): ComputedExplosion {
   const result = computeExplosionOffsets(assembly, options);
-  if (!assembly.pieces.length) return result;
+  if (!assembly.pieces.length) {
+    clearGuideLinesGroup(linesGroup);
+    return result;
+  }
 
   // Step 1: reset every mesh to exact rest local position (non-cumulative)
   for (const item of assembly.allMeshesByDepth) {
@@ -700,15 +955,7 @@ export function applyExplodedAssembly(
 
   // Update CAD dashed guide lines (rest center -> exploded center). Disabled on LOW quality.
   if (linesGroup) {
-    while (linesGroup.children.length > 0) {
-      const child = linesGroup.children[0] as THREE.LineSegments;
-      if (child.geometry) child.geometry.dispose();
-      if (child.material) {
-        if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-        else child.material.dispose();
-      }
-      linesGroup.remove(child);
-    }
+    clearGuideLinesGroup(linesGroup);
 
     if (options.t > 0.02 && showGuideLines && !isLowQuality) {
       const points: THREE.Vector3[] = [];

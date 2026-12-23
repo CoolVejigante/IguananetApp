@@ -37,7 +37,7 @@ export const QUALITY_PROFILES: Record<QualityTier, QualityProfileConfig> = {
     voidMaxPixelRatio: 1.5,
     voidParticlesCount: 240,
     animatedScanlines: true,
-    debugLabel: 'ALTO · DPR<=2 · MSAA · PCFSoftShadow · Void 240'
+    debugLabel: 'ALTO · DPR<=2 · MSAA · PCFShadow · Void 240'
   },
   MEDIUM: {
     tier: 'MEDIUM',

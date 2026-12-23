@@ -143,6 +143,7 @@ import {
   EXPLODE_MAX_T,
   applyExplodedAssembly,
   buildExplodedAssembly,
+  clearGuideLinesGroup,
   computeExplosionOffsets,
   easeInOutCubic
 } from '../three/explodedView';
@@ -631,6 +632,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   const [drawerValidatorMsgIdx, setDrawerValidatorMsgIdx] = useState<number>(0);
 
   const partMeshMapRef = useRef<Map<string, THREE.Mesh>>(new Map());
+  const partMeshGroupMapRef = useRef<Map<string, THREE.Mesh[]>>(new Map());
   const highlightClonesRef = useRef<Map<THREE.Mesh, THREE.Material | THREE.Material[]>>(new Map());
   const selectedPartIdRef = useRef<string | null>(null);
   const hoveredPartIdRef = useRef<string | null>(null);
@@ -957,8 +959,15 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     }
 
     if (selId) {
-      const selMesh = partMeshMapRef.current.get(selId);
-      if (selMesh) applyTint(selMesh, 0xf57e00, 0.65);
+      const selMeshes = partMeshGroupMapRef.current.get(selId);
+      if (selMeshes && selMeshes.length > 0) {
+        for (const m of selMeshes) {
+          applyTint(m, 0xf57e00, 0.65);
+        }
+      } else {
+        const selMesh = partMeshMapRef.current.get(selId);
+        if (selMesh) applyTint(selMesh, 0xf57e00, 0.65);
+      }
     }
   }, [clearHighlightClones]);
 
@@ -1001,6 +1010,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     (rootObject: THREE.Object3D, modelId: BuiltinModelId, isUploaded: boolean) => {
       clearHighlightClones();
       partMeshMapRef.current.clear();
+      partMeshGroupMapRef.current.clear();
       selectedPartIdRef.current = null;
       hoveredPartIdRef.current = null;
       setSelectedPartId(null);
@@ -1017,11 +1027,90 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       const wholeBox = new THREE.Box3().setFromObject(rootObject);
       const minY = isFinite(wholeBox.min.y) ? wholeBox.min.y : 0;
       const spanY = Math.max(0.0001, wholeBox.max.y - minY);
-      const normFactor = normalizationFactorRef.current > 0 ? normalizationFactorRef.current : 1;
       const lang = languageRef.current;
+
+      // ATM (`newatm.glb`) is 1 single unified mesh (`atmticketmachine`) with 3 material primitives;
+      // collapse GLTFLoader's split primitive meshes into 1 single root piece entry.
+      const isSingleMultiMatRoot = !isUploaded && modelId === 'ATM' && meshes.length > 0;
+      if (isSingleMultiMatRoot) {
+        const firstMesh = meshes[0];
+        const sharedParent =
+          firstMesh.parent &&
+          firstMesh.parent !== rootObject &&
+          meshes.every((m) => m.parent === firstMesh.parent)
+            ? firstMesh.parent
+            : null;
+        const rootId = sharedParent ? sharedParent.uuid : firstMesh.uuid;
+        const rawCandidate =
+          sharedParent &&
+          sharedParent.name &&
+          !/^(scene|root|group|wrapper)$/i.test(sharedParent.name)
+            ? sharedParent.name
+            : firstMesh.name || 'atmticketmachine';
+
+        partMeshMapRef.current.set(rootId, firstMesh);
+        partMeshGroupMapRef.current.set(rootId, meshes);
+
+        const unionBox = new THREE.Box3();
+        let totalVertices = 0;
+        let totalTriangles = 0;
+        for (const mesh of meshes) {
+          unionBox.union(new THREE.Box3().setFromObject(mesh));
+          const posAttr = mesh.geometry?.attributes?.position;
+          const verts = posAttr ? posAttr.count : 0;
+          const tris = mesh.geometry?.index
+            ? Math.round(mesh.geometry.index.count / 3)
+            : Math.round(verts / 3);
+          totalVertices += verts;
+          totalTriangles += tris;
+        }
+
+        const mCenter = unionBox.getCenter(new THREE.Vector3());
+        const mSize = unionBox.getSize(new THREE.Vector3());
+        const normalizedY = Math.min(1, Math.max(0, (mCenter.y - minY) / spanY));
+
+        const edu = resolvePartEducation({
+          modelId,
+          isUploaded,
+          rawName: rawCandidate,
+          index: 0,
+          totalParts: 1,
+          normalizedY,
+          language: lang
+        });
+
+        const baseMatForSummary =
+          uploadedModelRef.current.originalMaterialsMap.get(firstMesh) ?? firstMesh.material;
+
+        setInspectedParts([
+          {
+            id: rootId,
+            rawName: rawCandidate,
+            title: edu.title,
+            role: edu.role,
+            description: edu.description,
+            materialSummary: edu.isCurated
+              ? edu.materialNote
+              : summarizeMeshMaterial(baseMatForSummary, lang),
+            dimensionsMeters:
+              isFinite(mSize.x) && isFinite(mSize.y) && isFinite(mSize.z)
+                ? { x: mSize.x, y: mSize.y, z: mSize.z }
+                : null,
+            vertices: totalVertices,
+            triangles: totalTriangles,
+            centerWorld: isFinite(mCenter.x)
+              ? { x: mCenter.x, y: mCenter.y, z: mCenter.z }
+              : null,
+            normalizedY,
+            canExplode: false
+          }
+        ]);
+        return;
+      }
 
       const summaries: InspectedPartSummary[] = meshes.map((mesh, index) => {
         partMeshMapRef.current.set(mesh.uuid, mesh);
+        partMeshGroupMapRef.current.set(mesh.uuid, [mesh]);
 
         const rawCandidate =
           mesh.name && !/^(mesh|primitive)([._-]?\d+)?$/i.test(mesh.name)
@@ -1122,13 +1211,22 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   }, [language, activeModelId, isCustomUpload, summarizeMeshMaterial]);
 
   const framePartById = useCallback((partId: string) => {
-    const mesh = partMeshMapRef.current.get(partId);
+    const meshes = partMeshGroupMapRef.current.get(partId);
+    const mesh = meshes?.[0] ?? partMeshMapRef.current.get(partId);
     const camera = sceneRefs.current.camera;
     const controls = sceneRefs.current.controls;
     if (!mesh || !camera || !controls) return;
 
-    mesh.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(mesh);
+    const box = new THREE.Box3();
+    if (meshes && meshes.length > 0) {
+      for (const m of meshes) {
+        m.updateMatrixWorld(true);
+        box.union(new THREE.Box3().setFromObject(m));
+      }
+    } else {
+      mesh.updateMatrixWorld(true);
+      box.setFromObject(mesh);
+    }
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const radius = Math.max(size.length() * 0.5, 0.25);
@@ -1724,6 +1822,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             hiddenPieceIdsRef.current
           );
         }
+        clearGuideLinesGroup(sceneRefs.current.guideLinesGroup);
       }
 
       const normalizedYaw = ((nextYawDeg % 360) + 360) % 360;
@@ -1843,6 +1942,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
             hiddenPieceIdsRef.current
           );
         }
+        clearGuideLinesGroup(sceneRefs.current.guideLinesGroup);
       }
 
       wrapper.scale.setScalar(nextUnitScale);
@@ -1940,7 +2040,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       }
     ) => {
       const assembly = explodedAssemblyRef.current;
-      if (!assembly || assembly.isDisabled) return null;
+      if (!assembly || assembly.isDisabled) {
+        clearGuideLinesGroup(sceneRefs.current.guideLinesGroup);
+        return null;
+      }
 
       const result = applyExplodedAssembly(
         assembly,
@@ -2058,6 +2161,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
   // Configuración de nodos y vectores para el despiece automático (1 sola copia real, sin clonar)
   const setupExplodedComponents = useCallback(
     (object: THREE.Object3D) => {
+      clearGuideLinesGroup(sceneRefs.current.guideLinesGroup);
       const isAtmModel = !uploadedFileRef.current && activeModelIdRef.current === 'ATM';
       const assembly = buildExplodedAssembly(object, language, {
         forceDisabled: isAtmModel,
@@ -2096,8 +2200,9 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
     ) => {
       if (!sceneRefs.current.scene) return;
 
-      // 0. Restaurar materiales originales antes de destruir el grupo anterior
+      // 0. Restaurar materiales originales y limpiar líneas CAD antes de destruir el grupo anterior
       clearHighlightClones();
+      clearGuideLinesGroup(sceneRefs.current.guideLinesGroup);
 
       // 1. Limpieza profunda en la GPU del modelo anterior (geometrías, materiales, texturas y mapa PBR original)
       if (sceneRefs.current.currentMeshGroup) {
@@ -2347,6 +2452,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       hiddenPieceIdsRef.current = new Set();
       setHiddenPieceIds(new Set());
       savedOverviewMinDistRef.current = null;
+      clearGuideLinesGroup(sceneRefs.current.guideLinesGroup);
       setIsDecomposedStructure(false);
       setAutoRotate(false);
       autoRotateRef.current = false;
@@ -3527,7 +3633,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
       nextRenderer.toneMapping = THREE.ACESFilmicToneMapping;
       nextRenderer.toneMappingExposure = exposureRef.current;
       nextRenderer.shadowMap.enabled = profile.shadowsEnabled;
-      nextRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      nextRenderer.shadowMap.type = THREE.PCFShadowMap;
       container.appendChild(nextRenderer.domElement);
 
       keyLight.castShadow = profile.shadowsEnabled;
@@ -3812,6 +3918,7 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
 
       clearHighlightClonesRef.current();
       partMeshMapRef.current.clear();
+      partMeshGroupMapRef.current.clear();
 
       if (sceneRefs.current.currentMeshGroup) {
         disposeGroup(
