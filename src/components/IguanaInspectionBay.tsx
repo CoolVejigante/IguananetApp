@@ -3674,9 +3674,10 @@ export const IguanaInspectionBay: React.FC<IguanaInspectionBayProps> = ({
         showHumanComparisonRef.current &&
         isHumanGizmoVisibleRef.current &&
         !isMeasureModeRef.current;
+      // attach() sets _root.visible = true internally in Three.js, so apply enabled/visible AFTER attach().
+      nextGizmo.attach(humanComparison);
       nextGizmo.enabled = gizmoActive;
       gizmoHelper.visible = gizmoActive;
-      nextGizmo.attach(humanComparison);
       scene.add(gizmoHelper);
 
       nextGizmo.addEventListener('dragging-changed', (event) => {
